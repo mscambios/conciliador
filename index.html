@@ -158,6 +158,7 @@ function parseAmount(v){ // centavos (entero) o null; acepta 1.234,56 · 1234.56
 }
 function decAmount(v){const n=typeof v==="number"?v:parseFloat(String(v).replace(/,/g,""));return isFinite(n)?Math.round(n*100):null}
 // fecha/hora → {t, hasTime}; offH = zona del archivo (−3 Argentina, 0 UTC)
+const MES3={ene:1,jan:1,feb:2,mar:3,abr:4,apr:4,may:5,jun:6,jul:7,ago:8,aug:8,sep:9,set:9,oct:10,nov:11,dic:12,dec:12};
 function parseDateTime(dv,hv,offH,mdy){
   let y,mo,d,h=null,mi=0,s=0;
   { // fecha "timestamp" (segundos o milisegundos desde 1970): es la hora exacta, sin zona que adivinar
@@ -174,6 +175,8 @@ function parseDateTime(dv,hv,offH,mdy){
     if(m){y=+m[1];mo=+m[2];d=+m[3];if(m[4]!=null){h=+m[4];mi=+m[5];s=+(m[6]||0)}}
     else if((m=str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:[ ,T-]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?)?/i))){
       d=+m[1];mo=+m[2];if(mdy){d=+m[2];mo=+m[1]}y=+m[3];if(y<100)y+=2000;if(m[4]!=null){h=+m[4];mi=+m[5];s=+(m[6]||0);const ap=(m[7]||"").toLowerCase();if(ap.startsWith("p")&&h<12)h+=12;if(ap.startsWith("a")&&h===12)h=0}
+    } else if((m=str.match(/^(\d{1,2})[\/\-. ]+([A-Za-zÁÉÍÓÚáéíóú]{3,})\.?[\/\-. ]+(\d{2,4})(?:[ ,T-]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/))&&MES3[norm(m[2]).slice(0,3)]){
+      d=+m[1];mo=MES3[norm(m[2]).slice(0,3)];y=+m[3];if(y<100)y+=2000;if(m[4]!=null){h=+m[4];mi=+m[5];s=+(m[6]||0)}
     } else return null;
   }
   if(hv!=null&&hv!==""){
@@ -231,9 +234,10 @@ function parseCopter(rows,det,fname){
   return{rows:out,skipped,kind:"Copter",wallet:"copter"};
 }
 // Interpreta las columnas por los títulos de la primera fila
-const IN_RE=/entrante|cr[eé]dit|ingres|dep[oó]sit|recib|entrad|acredit|cobr|incoming|^in$|transferencia recibida|cash ?in/;
-const OUT_RE=/saliente|d[eé]bit|egres|retir|enviad|salid|pago a|outgoing|^out$|withdraw|cash ?out|transferencia enviada/;
-const OK_ST=/aprob|acredit|complet|done|procesad|exitos|^ok$|success|confirm|realizad|finaliz/;
+const NO_TX=/capitalizaci|intereses? (ganad|acreditad|cobrad|pagad)|rendimiento|devoluci[oó]n de impuesto|reintegro de impuesto/; // no son transferencias de clientes
+const IN_RE=/entrante|cr[eé]dit|ingres|dep[oó]sit|recib|entrad|acredit|cobr|incoming|income\b|^in$|transferencia recibida|cash ?in/;
+const OUT_RE=/saliente|d[eé]bit|egres|retir|enviad|salid|pago a|outgoing|outcome|^out$|withdraw|cash ?out|transferencia enviada|comisi|commission/;
+const OK_ST=/aprob|approv|acredit|complet|done|procesad|exitos|^ok$|success|confirm|realizad|finaliz/;
 // Sentido de un movimiento según su texto: manda la palabra que aparece primero ("Débito - Comisión acreditación" es salida)
 function sentido(v){const t=norm(v);const mi=t.search(IN_RE),mo=t.search(OUT_RE);if(mi<0&&mo<0)return "";if(mo<0)return "entra";if(mi<0)return "sale";return mi<mo?"entra":"sale"}
 function autoMap(rows,det){
@@ -256,6 +260,8 @@ function autoMap(rows,det){
   for(const i of cand){const v=colVals(i).map(norm);if(v.some(x=>IN_RE.test(x))||v.some(x=>OUT_RE.test(x))){m.tipo=i;break}}
   const NOT_N=/destin|^to|beneficiari|account|cuenta|cbu|cvu|usd|banco|bank|alias|cuit|cuil|dni|id$|monto|importe|saldo|moneda|precio|fecha/;
   m.nombre=findP([/^nombre$|^name$/,/fromname|from name|remitente|ordenante|originante|nombre (del )?(origen|emisor|remitente|ordenante|pagador)/,/nombre|name|titular|contraparte|emisor|pagador|^de$|origen|cliente/],NOT_N);
+  if(m.nombre<0)m.nombre=find(/destinatari|beneficiari|contraparte/,/cbu|cvu|cuit|cuil|alias|banco|monto|saldo/);
+  if(m.nombre<0)m.nombre=find(/descripci|detalle/,/monto|moneda|saldo|fecha/);
   if(m.nombre<0)m.nombre=find(/cbu|cvu|cuenta origen|origen/,/destin|monto|moneda|saldo/);
   m.id=find(/coelsa|^id$|id operaci|nro|n[uú]mero de operaci|referencia|comprobante|transacci|^id /,/web|cuenta|cbu|cvu/);
   m.cuit=findP([/fromcuit|cuit (del )?(origen|emisor|remitente|ordenante)/,/cuit|cuil|dni|documento/],/destin|^to|beneficiari/);
@@ -277,23 +283,29 @@ function parseGeneric(rows,det,map,fname){
   const data=[];for(let i=det.hi+1;i<rows.length;i++)data.push(rows[i]);
   const parsed=data.map(r=>r?parseDateTime(r[map.fecha],map.hora>-1?r[map.hora]:null,off,map.mdy):null);
   const ts=parsed.filter(Boolean).map(p=>p.t);const newestFirst=ts.length>1&&ts[0]>ts[ts.length-1];
+  // hay billeteras que ponen los ingresos en «Débito» (al revés): si el tipo dice que entra y el importe está en la otra columna, se invierten
+  let cCol=map.credito,dCol=map.debito,swapped=false;
+  if(cCol>-1&&map.tipo>-1){let inC=0,inD=0;for(const r of data){if(!r||sentido(r[map.tipo])!=="entra")continue;if(parseAmount(r[cCol]))inC++;if(parseAmount(r[dCol]))inD++}if(inD>=2&&inD>inC*2){[cCol,dCol]=[dCol,cCol];swapped=true}}
+  // comisiones en filas aparte, enlazadas al ingreso por su ID
+  const feeBy=new Map();for(const r of data){if(!r||!/comisi|commission/.test(norm(r.join(" "))))continue;const v=cCol>-1?(parseAmount(r[dCol])||parseAmount(r[cCol])):parseAmount(r[map.monto]);if(!v)continue;for(const x of r){const k=String(x??"").trim();if(k.length>=8)feeBy.set(k,(feeBy.get(k)||0)+Math.abs(v))}}
   data.forEach((r,j)=>{
     if(!r||!r.some(x=>x!==""&&x!=null))return;const dt=parsed[j];
+    if(NO_TX.test(norm(r.join(" ")))){skipped++;return}
     let a=null;
-    if(map.credito>-1){a=parseAmount(r[map.credito]);if(a==null||a===0){skipped++;return}a=Math.abs(a)}
+    if(cCol>-1){if(map.tipo>-1&&sentido(r[map.tipo])==="sale"){skipped++;return}a=parseAmount(r[cCol]);if(a==null||a===0){skipped++;return}a=Math.abs(a)}
     else{a=parseAmount(r[map.monto]);if(a==null){skipped++;return}
       if(map.tipo>-1){const dir=sentido(r[map.tipo]);if(dir==="sale"||a<0||(dir!=="entra"&&a<=0)){skipped++;return}}
       else if(a<=0){skipped++;return}}
     if(!dt){skipped++;return}
     if(map.estado>-1&&!OK_ST.test(norm(r[map.estado]))){skipped++;return}
     if(map.moneda>-1){const cu=norm(r[map.moneda]);if(cu&&!/^(ars|\$|pesos?|arg)/.test(cu)){skipped++;return}} // solo pesos
-    const fee=map.fee>-1?parseAmount(r[map.fee]):null;
+    const id0=map.id>-1?String(r[map.id]??"").trim():"";const fee=map.fee>-1?parseAmount(r[map.fee]):(id0&&feeBy.has(id0)?feeBy.get(id0):null);
     const nombre=map.nombre>-1?String(r[map.nombre]??"").trim():"";
     const id=map.id>-1?String(r[map.id]??"").trim():"";
     let key=id?"g:"+id:"g:"+dt.t+"|"+a+"|"+norm(nombre);if(!id){seen[key]=(seen[key]||0)+1;key+="#"+seen[key]}
     out.push({key,id,t:dt.t,hasTime:dt.hasTime,seq:newestFirst?data.length-j:j,monto:a,feeFile:fee!=null?Math.abs(fee):null,nombre,cuit:map.cuit>-1?String(r[map.cuit]??""):"",src:fname});
   });
-  return{rows:out,skipped,kind:"Columnas leídas de los títulos"};
+  return{rows:out,skipped,kind:"Columnas leídas de los títulos"+(swapped?" (ingresos en la columna «Débito»)":"")};
 }
 async function mapWithClaude(rows,det){
   if(!sample)return null;
@@ -323,7 +335,7 @@ async function pdfPages(f){
   const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise;
   const texts=[],imgs=[],pages=[];
   for(let p=1;p<=doc.numPages;p++){const pg=await doc.getPage(p);const tc=await pg.getTextContent();
-    pages.push(tc.items.filter(it=>it.str!=null).map(it=>({s:it.str,x:it.transform[4],y:it.transform[5],w:it.width,h:Math.abs(it.transform[3])||it.height})));
+    pages.push(tc.items.filter(it=>it.str!=null&&Math.abs(it.transform[1])<0.01&&Math.abs(it.transform[2])<0.01).map(it=>({s:it.str,x:it.transform[4],y:it.transform[5],w:it.width,h:Math.abs(it.transform[3])||it.height})));
     const lines=new Map();for(const it of tc.items){const y=Math.round(it.transform[5]);const k=[...lines.keys()].find(k=>Math.abs(k-y)<3)??y;lines.set(k,(lines.get(k)||[]).concat([[it.transform[4],it.str]]))}
     const txt=[...lines.entries()].sort((a,b)=>b[0]-a[0]).map(([,arr])=>arr.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join("  ").trim()).filter(Boolean).join("\n");
     texts.push(txt);
@@ -355,7 +367,7 @@ function pdfTable(pages){
   const colOf=c=>{let best=-1,bo=-1;for(let i=0;i<cols.length;i++){const a=cols[i].x0,b=i+1<cols.length?cols[i+1].x0:1e9;const ov=Math.min(c.x1,b)-Math.max(c.x0,a);if(ov>bo){bo=ov;best=i}}
     if(bo<=0){let d=1e9;for(let i=0;i<cols.length;i++){const dd=Math.abs((c.x0+c.x1)/2-(cols[i].x0+cols[i].x1)/2);if(dd<d){d=dd;best=i}}}return best};
   const join=(a,b,ci)=>{if(!a)return b;if(/\d$/.test(a)&&/^\d/.test(b))return a+b;if(IDLIKE.test(norm(cols[ci].s)))return a+b;return a+" "+b};
-  const FULLD=/^\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}-\d{1,2}-\d{1,2})/;
+  const FULLD=/^\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/\-. ][A-Za-z]{3}[\/\-. ]\d{4})/;
   let rec=null;
   for(const pg of pages){
     const lines=pdfLines(pg);const hi=lines.findIndex(isHeader);
@@ -369,9 +381,10 @@ function pdfTable(pages){
       const tight=prev&&(prev.y-l.y)<=Math.max(prev.h,l.h)*1.75;
       const row=new Array(cols.length).fill("");for(const c of l.cells){const i=colOf(c);row[i]=row[i]?row[i]+" "+c.s:c.s}
       let starts=row.some((v,i)=>v&&AMT_HDR.test(norm(cols[i].s))&&!AMT_NOT.test(norm(cols[i].s))&&/\d/.test(v)&&parseAmount(v)!=null);
-      if(starts&&fc>-1&&!/^\s*\d{1,4}[\/\-.]\d{1,2}/.test(row[fc]))starts=false; // sin fecha al principio: es continuación
+      if(starts&&fc>-1&&!/^\s*\d{1,4}[\/\-.](\d{1,2}|[A-Za-z]{3})/.test(row[fc]))starts=false; // sin fecha al principio: es continuación
       if(inHdr&&tight&&!starts){if(!out.length)l.cells.forEach(c=>{cols[colOf(c)].s+=c.s});prev=l;continue} // título de columna en 2 renglones
       inHdr=false;
+      if(!starts&&/\btransporte\b|saldo anterior|saldo inicial|saldo final|saldo al /.test(norm(l.cells.map(c=>c.s).join(" ")))){prevRec=false;carry=false;prev=l;continue} // saldo que pasa de página: no es movimiento
       if(starts){rec=row;out.push(rec);carry=false;prevRec=true}
       else if(rec&&((prevRec&&tight)||carry)){row.forEach((v,i)=>{if(v)rec[i]=join(rec[i],v,i)});prevRec=true}
       else {prevRec=false;carry=false}
@@ -426,7 +439,8 @@ async function readVisual(f,wallet){
 // ocrFn(img,{psm,wl}) → {words:[{text,conf,x0,y0,x1,y1}], lines:[{text,words,x0,y0,x1,y1}]}  (img = {W,H,px RGBA})
 const MESES=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 const CAP_EXCL=/rendimiento|inter[eé]s(es)? ganad|reserva|dinero retirado|cashback|reintegro|saldo del d|devoluci[oó]n de impuesto/;
-const CAP_IN=/recibid|te envi|acreditaci|ingres|dep[oó]sito|de una cuenta|cobraste|te transfiri/;
+const CAP_IN=/recibid|te envi|acreditaci|ingreso\b|ingresaste|dep[oó]sito|de una cuenta|cobraste|te transfiri/;
+const CAP_BOIL=/ingresar comentario|agregar (una )?nota|ver detalle|ver comprobante|compartir/;
 const CAP_OUT=/enviad|transferiste|compra|pago|pagaste|d[eé]bito|retiraste|extracci/;
 function inkGray(img){ // tinta oscura sobre blanco; modo oscuro se invierte; el color (verde, azul) cuenta como tinta
   const{W,H,px}=img;let s=0,n=0;for(let i=0;i<px.length;i+=40){s+=(px[i]+px[i+1]+px[i+2])/3;n++}const dark=s/n<128;
@@ -446,13 +460,14 @@ function inkColor(img,b){ // color promedio de la tinta dentro de la caja (para 
   const{W,px}=img;const pts=[];for(let y=Math.max(0,b.y0|0);y<Math.min(img.H,b.y1);y++)for(let x=Math.max(0,b.x0|0);x<Math.min(W,b.x1);x++){const i=(y*W+x)*4;pts.push([px[i],px[i+1],px[i+2]])}
   if(!pts.length)return null;const lum=p=>p[0]*.3+p[1]*.59+p[2]*.11;const sorted=pts.map(lum).sort((a,b)=>a-b);const med=sorted[sorted.length>>1];
   let r=0,g=0,bb=0,n=0;for(const p of pts){if(Math.abs(lum(p)-med)>45){r+=p[0];g+=p[1];bb+=p[2];n++}}
-  if(n<4){for(const p of pts){r+=p[0];g+=p[1];bb+=p[2];n++}}r/=n;g/=n;bb/=n;return{r,g,b:bb,green:g>r+28&&g>=bb-10}
+  if(n<4){for(const p of pts){r+=p[0];g+=p[1];bb+=p[2];n++}}r/=n;g/=n;bb/=n;return{r,g,b:bb,green:g>r+28&&g>=bb-10,red:r>g+45&&r>bb+30}
 }
 const AR_AMT=/^\d{1,3}(\.\d{3})+(,\d{1,2})?$|^\d{1,6}(,\d{1,2})?$/;
 function readAmt(t){ // texto leído → {cents,sign} si tiene formato argentino válido
-  const s=String(t||"").replace(/\s+/g,"").replace(/[—–_~]/g,"-");const m=s.match(/([+-]?)\$?([+-]?)(\d[\d.,]*\d|\d)/);if(!m)return null;
-  let num=m[3].replace(/[.,]$/,"");if(!AR_AMT.test(num)||/^0\d/.test(num))return null;const c=parseAmount(num);if(c==null)return null;
-  return{cents:c,sign:(m[1]||m[2]||(s.startsWith("-")?"-":s.startsWith("+")?"+":""))}
+  const s=String(t||"").replace(/\s+/g,"").replace(/[—–_~]/g,"-");const all=[...s.matchAll(/([+-]?)(\$?)([+-]?)(\d[\d.,]*\d|\d)/g)];
+  const ok=all.map(m=>({m,num:m[4].replace(/[.,]$/,"")})).filter(x=>AR_AMT.test(x.num)&&!/^0\d/.test(x.num));if(!ok.length)return null;
+  const pick=ok.find(x=>x.m[2])||ok.sort((a,b)=>b.num.length-a.num.length)[0];const m=pick.m;const c=parseAmount(pick.num);if(c==null)return null;
+  return{cents:c,sign:(m[1]||m[3]||(s.startsWith("-")?"-":s.startsWith("+")?"+":""))}
 }
 function readDT(t){ // fechas y horas dentro de un texto
   const s=String(t||"");const out={};
@@ -477,7 +492,8 @@ async function readCapture(img,ocrFn,today,onStep){
   const isDT=t=>/^\d{1,2}[:\/]\d{1,2}([:\/]\d{2,4})?$/.test(t.replace(/[^\d:\/]/g,""))&&/[:\/]/.test(t);
   const saldoYs=lines.filter(l=>/saldo/i.test(l.text)).map(l=>[l.y0-4,l.y1+4]);
   // 1) montos: palabras con números en la mitad derecha
-  let am=words.filter(w=>/\d/.test(w.text)&&(w.x0+w.x1)/2>W*0.45&&w.y0>H*0.06&&!isDT(w.text)&&!saldoYs.some(([a,b])=>yc(w)>a&&yc(w)<b));
+  const notAmt=t=>/\d{8,}/.test(t)||/\d-\d/.test(t)||/[A-Za-z]{2,}/.test(t);
+  let am=words.filter(w=>/\d/.test(w.text)&&!notAmt(w.text)&&(w.x0+w.x1)/2>W*0.45&&w.y0>H*0.06&&!isDT(w.text)&&!saldoYs.some(([a,b])=>yc(w)>a&&yc(w)<b));
   am=am.concat(words.filter(w=>/^[+\-—–_$]+$/.test(w.text.trim())&&(w.x0+w.x1)/2>W*0.45&&w.y0>H*0.06));
   am.sort((a,b)=>yc(a)-yc(b)||a.x0-b.x0);
   const boxes=[];
@@ -489,18 +505,34 @@ async function readCapture(img,ocrFn,today,onStep){
   const textLeft=starts.length?starts[Math.floor(starts.length*0.2)]:W*0.15;
   const headers=lines.map(l=>({y:yc(l),d:headerDate(l.text,today),l})).filter(h=>h.d);
   const hdrWords=new Set(headers.flatMap(h=>h.l.words));
+  // bloques: renglones separados por espacios grandes (cada tarjeta o fila es un bloque); sirve con la fecha arriba o abajo del monto
+  const ivs=words.filter(w=>w.text.trim()&&w.y1-w.y0>3&&w.y1-w.y0<H*0.08).map(w=>[w.y0,w.y1]).sort((a,b)=>a[0]-b[0]);const rowsY=[];
+  for(const [a,b] of ivs){const L=rowsY[rowsY.length-1];if(L&&a<=L[1]-Math.min(3,(b-a)*0.2))L[1]=Math.max(L[1],b);else rowsY.push([a,b])}
+  const gaps=rowsY.slice(1).map((r,i)=>r[0]-rowsY[i][1]);let T=null;
+  if(gaps.length>=3){const gs=[...gaps].sort((a,b)=>a-b);let bestV=-1;
+    for(let k=1;k<gs.length;k++){const lo=gs.slice(0,k),hi=gs.slice(k);const ml=lo.reduce((a,b)=>a+b,0)/lo.length,mh=hi.reduce((a,b)=>a+b,0)/hi.length;const v=lo.length*hi.length*(mh-ml)**2;if(v>bestV&&gs[k]>gs[k-1]){bestV=v;T=(gs[k-1]+gs[k])/2}}
+    const lo=gaps.filter(g=>g<T),hi=gaps.filter(g=>g>=T);const ml=lo.length?lo.reduce((a,b)=>a+b,0)/lo.length:0,mh=hi.length?hi.reduce((a,b)=>a+b,0)/hi.length:0;
+    if(!(hi.length>=Math.max(1,(ent.length-1)*0.6)&&mh>=Math.max(ml*1.6,ml+6)))T=null}
+  const blocks=[];if(T!=null){let cur=[...rowsY[0]];for(let k=1;k<rowsY.length;k++){if(gaps[k-1]>=T){blocks.push(cur);cur=[...rowsY[k]]}else cur[1]=rowsY[k][1]}blocks.push(cur)}
+  if(blocks.length&&ent.length>1){const has=b=>ent.some(x=>yc(x)>=b[0]-2&&yc(x)<=b[1]+2),isHdr=b=>headers.some(h=>h.y>=b[0]-2&&h.y<=b[1]+2);
+    const f=yc(ent[0]),l=yc(ent[ent.length-1]);if(blocks.some(b=>b[0]>f&&b[1]<l&&!has(b)&&!isHdr(b)))blocks.length=0} // hay renglones sueltos entre montos: mejor el método por mitades
+  const pad=blocks.length?Math.min(T*0.45,24):0;
   const res=[];
   for(let i=0;i<ent.length;i++){const e=ent[i];onStep&&onStep("leyendo movimiento "+(i+1)+" de "+ent.length);
     const prevC=i?yc(ent[i-1]):null,nextC=i<ent.length-1?yc(ent[i+1]):null,c=yc(e);
     const gap=nextC!=null?nextC-c:(prevC!=null?c-prevC:(e.y1-e.y0)*4);
-    const top=prevC!=null?(prevC+c)/2:c-gap/2,bot=nextC!=null?(c+nextC)/2:c+gap/2;
-    const cut=e.y0<H*0.06||e.y1>H*0.995;
+    let top=prevC!=null?(prevC+c)/2:c-gap/2,bot=nextC!=null?(c+nextC)/2:c+gap/2,cut=e.y0<H*0.06||e.y1>H*0.995;
+    const blk=blocks.find(b=>c>=b[0]-2&&c<=b[1]+2);
+    if(blk){const inB=ent.filter(x=>yc(x)>=blk[0]-2&&yc(x)<=blk[1]+2);const j=inB.indexOf(e);
+      top=j>0?(yc(inB[j-1])+c)/2:blk[0]-pad;bot=j<inB.length-1?(c+yc(inB[j+1]))/2:blk[1]+pad;
+      cut=(j===0&&blk[0]<H*0.012)||(j===inB.length-1&&blk[1]>H*0.988)}
     const band={x0:0,y0:Math.max(0,top),x1:W,y1:Math.min(H,bot)};
     // textos de la izquierda
-    const lw=lines.flatMap(l=>l.words).filter(w=>!hdrWords.has(w)&&yc(w)>band.y0&&yc(w)<band.y1&&w.x1<e.x0-2&&w.x1>textLeft-4);
+    const onAmt=w=>yc(w)>e.y0-2&&yc(w)<e.y1+2;
+    const lw=lines.filter(l=>l.x0<e.x0-2).flatMap(l=>l.words).filter(w=>!hdrWords.has(w)&&yc(w)>band.y0&&yc(w)<band.y1&&w.x1>textLeft-4&&(onAmt(w)?w.x1<e.x0-2:true)&&!(w.x0>=e.x0-2&&/^[\d.,$+\-:\/]+$/.test(w.text)));
     const tl=[];for(const w of lw.sort((a,b)=>yc(a)-yc(b)||a.x0-b.x0)){const L=tl.find(l=>Math.abs(l.y-yc(w))<(w.y1-w.y0)*0.6);if(L){L.w.push(w)}else tl.push({y:yc(w),w:[w]})}
     for(const l of tl)l.text=l.w.sort((a,b)=>a.x0-b.x0).map(w=>w.text).join(" ").replace(/^[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9+]+/,"").trim();
-    const tls=tl.filter(l=>l.text&&!/^\d{1,2}[\/:]/.test(l.text));
+    const tls=tl.filter(l=>l.text&&!/^\d{1,2}[\/:]/.test(l.text)&&!CAP_BOIL.test(norm(l.text))&&/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}/.test(l.text));
     // 2) monto: recorte y 5 lecturas solo con dígitos
     const hh=e.y1-e.y0;const ab={x0:e.x0-hh*1.2,y0:e.y0-hh*0.35,x1:Math.min(W,e.x1+hh*2.2),y1:e.y1+hh*0.35};
     const reads=[readAmt(e.t.join(""))];
@@ -513,23 +545,25 @@ async function readCapture(img,ocrFn,today,onStep){
         va=vote(reads.map(r=>r&&r.cents),v=>v);if(reads.length>=12&&clear(va))break}}
     const sg=vote(reads.map(r=>r&&r.sign!==""?r.sign:null),v=>v).best||"";
     // 3) fecha y hora: zona de abajo a la izquierda y abajo a la derecha, leídas varias veces
-    const zones=[{x0:Math.max(0,textLeft-6),y0:e.y1-hh*0.2,x1:e.x0-4,y1:band.y1},{x0:e.x0-hh*1.5,y0:e.y1-hh*0.1,x1:W,y1:band.y1},{x0:Math.max(0,textLeft-6),y0:band.y0,x1:W,y1:band.y1}];
+    const zones=[{x0:Math.max(0,textLeft-6),y0:e.y1-hh*0.2,x1:e.x0-4,y1:band.y1},{x0:e.x0-hh*1.5,y0:e.y1-hh*0.1,x1:W,y1:band.y1},{x0:Math.max(0,textLeft-6),y0:band.y0,x1:e.x0-4,y1:e.y0+hh*0.2},{x0:Math.max(0,textLeft-6),y0:band.y0,x1:W,y1:band.y1}];
     const dReads=[],hReads=[];
     for(const z of zones){if(z.y1-z.y0<4||z.x1-z.x0<10)continue;
       for(const [k,mode,wl] of [[3,"c",null],[3,"c","0123456789/:"],[4,140,"0123456789/:"],[4,"c","0123456789/:"],[5,110,"0123456789/:"]]){const r=await ocrFn(cropImg(G,z.x0,z.y0,z.x1,z.y1,k,mode),{psm:6,wl});
         const tx=r.text??r.lines.map(l=>l.text).join(" ");const dt=readDT(tx);if(dt.d)dReads.push(dt.d);if(dt.h)hReads.push(dt.h)}
-      if(dReads.length>=3||hReads.length>=3)break}
+      if(dReads.length>=3)break}
     const vd=vote(dReads,d=>d.slice(0,2).join("/")+"/"+(d[2]||"")),vh=vote(hReads,h=>h.join(":"));
     // fecha: la de la fila o la del encabezado de arriba
     let d=vd.best;const hdr=headers.filter(h=>h.y<c).pop();if(!d&&hdr)d=hdr.d;
     let y=d&&d[2];if(d&&!y){y=today.y;if(d[1]>today.m||(d[1]===today.m&&d[0]>today.d))y--}
     // 4) sentido: color, signo y texto
     const col=inkColor(img,{x0:e.x0,y0:e.y0,x1:e.x1,y1:e.y1});const txt=norm(tls.map(l=>l.text).join(" "));
-    const plus=sg==="+",minus=sg==="-",tIn=CAP_IN.test(txt),tOut=CAP_OUT.test(txt),green=!!col?.green;
+    const plus=sg==="+",minus=sg==="-"||(!!col?.red&&sg!=="+"),tIn=CAP_IN.test(txt),tOut=CAP_OUT.test(txt),green=!!col?.green;
     let dir=(plus||green||tIn)&&!(minus||tOut)?"entra":(minus||tOut)&&!(plus||green||tIn)?"sale":(green&&tOut&&!plus&&!minus)?"?":(minus&&!green)?"sale":(plus||green)?"entra":"?";
     const excl=CAP_EXCL.test(txt);
     let title=tls[0]?.text||"",sub=tls[1]?.text||"";let nombre=title;
     if(/^(transferencia|te enviaron|compra|rendimiento|pago|ingreso|dep[oó]sito|cobro)/i.test(norm(title))&&sub)nombre=sub.replace(/^(de|a)\s+/i,"");
+    const BANKT=/^(transfer\.?|transferencia|trf\.?|debin|cr ?debin\w*|crdebin\w*|cred\.?|credito|acred\w*|dep\.?|deposito)\b/i;
+    if(BANKT.test(norm(title))&&/\d{7,}/.test(title)){let n2=title.replace(/^.*?\d{7,}[\d\-]*\s*-?\s*/,"");const nx=tls[1]?.text||"";if(nx&&/^[A-ZÁÉÍÓÚÑ .,']+$/.test(nx))n2=(n2+" "+nx).trim();n2=n2.replace(/^-?VAR$/i,"").trim();if(n2)nombre=n2}
     nombre=nombre.replace(/\s+\d{1,2}[\/:]\d{1,2}.*$/,"").replace(/[\s+\-—–$|]+$/,"").trim();
     const motivos=[];
     const amtOk=clear(va);
@@ -640,6 +674,10 @@ const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
 function allRows(){
   const pct=parsePct(S.fee);const map=new Map();
   for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows)if(!map.has(r.key))map.set(r.key,r);for(const d of (f.dudas||[]))if(d.ok&&!map.has(d.row.key))map.set(d.row.key,d.row)}
+  // una captura que repite una transferencia que ya está en un extracto no se cuenta dos veces (mismo día y monto; misma hora si las dos la tienen)
+  {const pool=new Map();for(const r of map.values())if(!r.visual){const k=dTxt(r.t)+"|"+r.monto;(pool.get(k)||pool.set(k,[]).get(k)).push(r)}
+    for(const [k,r] of [...map.entries()]){if(!r.visual)continue;const arr=pool.get(dTxt(r.t)+"|"+r.monto);if(!arr||!arr.length)continue;
+      const i=arr.findIndex(x=>!(x.hasTime&&r.hasTime)||Math.abs(x.t-r.t)<=120000);if(i>-1){arr.splice(i,1);map.delete(k)}}}
   for(const m of S.mans)map.set(m.key,m);
   // Filas sin hora: dentro de un mismo día, el orden lo da el archivo que más filas trae de ese día; las que solo están en otros van después.
   const byDay=new Map();for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(r.hasTime)continue;const d=dTxt(r.t);if(!byDay.has(d))byDay.set(d,[]);const lst=byDay.get(d);let e=lst.find(x=>x.f===f);if(!e)lst.push(e={f,rows:[]});e.rows.push(r)}}
