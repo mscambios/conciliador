@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><style>body{margin:0}</style></head><body>
+<title>Conciliador MS Cambios</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<style>
+/* Layout: barra fija con reloj ART · columna de clientes · área de trabajo del cliente elegido */
+:root{
+  --bg:#f4f6f5; --panel:#ffffff; --ink:#14211c; --muted:#5c6b65; --line:#dbe2df;
+  --accent:#0f6e57; --accent-ink:#ffffff; --accent-soft:#e1f1ec;
+  --warn:#9a5b00; --warn-soft:#fff3dc; --bad:#a3271b; --bad-soft:#fde6e3; --ok:#1d7a3f; --ok-soft:#e3f4e8;
+  --sel:#fff8d6;
+  --f-ui:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  --f-num:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1513; --panel:#161e1b; --ink:#e4ece8; --muted:#93a39c; --line:#28332f;
+  --accent:#3fbf98; --accent-ink:#06231a; --accent-soft:#16302a;
+  --warn:#f0b75a; --warn-soft:#2d2412; --bad:#ff8a7c; --bad-soft:#341a17; --ok:#6fd892; --ok-soft:#14301f; --sel:#2f2a12; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1513; --panel:#161e1b; --ink:#e4ece8; --muted:#93a39c; --line:#28332f;
+  --accent:#3fbf98; --accent-ink:#06231a; --accent-soft:#16302a;
+  --warn:#f0b75a; --warn-soft:#2d2412; --bad:#ff8a7c; --bad-soft:#341a17; --ok:#6fd892; --ok-soft:#14301f; --sel:#2f2a12; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-ui);font-size:14px;line-height:1.45}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border-bottom:1px solid var(--line);
+  padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+.brand{font-weight:700;font-size:17px;letter-spacing:.01em}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.clock{font-family:var(--f-num);text-align:right}
+.clock b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.clock span{display:block;font-size:12px;color:var(--muted)}
+.wrap{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;
+  padding-block:18px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));max-width:1400px;margin:0 auto}
+@media (max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 10px;font-weight:600}
+h3{font-size:16px;margin:0;text-wrap:balance}
+.stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.acc{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:9px 10px;cursor:pointer;font:inherit}
+.acc:hover{border-color:var(--accent)}
+.acc[aria-current="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.acc b{display:block;font-weight:600}
+.acc span{font-size:12px;color:var(--muted)}
+.list{display:flex;flex-direction:column;gap:6px}
+label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px;min-width:0}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;min-width:0}
+input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.b{font:inherit;font-weight:600;border-radius:6px;padding:7px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.b:hover{border-color:var(--accent)}
+button.p{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.d{color:var(--bad)}
+button.b:disabled{opacity:.5;cursor:not-allowed}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.drop{border:1.5px dashed var(--line);border-radius:10px;padding:18px;text-align:center;color:var(--muted);cursor:pointer;display:block}
+.drop.on{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.drop input{display:none}
+.drop b{color:var(--ink)}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.pill.w{background:var(--warn-soft);color:var(--warn)} .pill.x{background:var(--bad-soft);color:var(--bad)} .pill.o{background:var(--ok-soft);color:var(--ok)}
+.note{border-radius:8px;padding:9px 11px;font-size:13px}
+.note.w{background:var(--warn-soft);color:var(--warn)} .note.x{background:var(--bad-soft);color:var(--bad)} .note.o{background:var(--ok-soft);color:var(--ok)} .note.i{background:var(--accent-soft);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.kpi{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.kpi .l{font-size:12px;color:var(--muted)}
+.kpi .v{font-family:var(--f-num);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kpi.main{border-color:var(--accent);background:var(--accent-soft)}
+.kpi.int .l::after{content:" · interno";color:var(--warn)}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;max-height:560px;overflow-y:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{position:sticky;top:0;background:var(--panel);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;z-index:1}
+td.n,th.n{text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums}
+td.m{font-family:var(--f-num);font-size:12px;color:var(--muted)}
+tr.cut td{background:var(--sel)}
+tr.fal td{background:var(--bad-soft)}
+.muted{color:var(--muted)} .small{font-size:12px}
+.files{display:flex;flex-direction:column;gap:6px;font-size:13px}
+.files>div{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+details summary{cursor:pointer;font-weight:600}
+.empty{padding:28px 12px;text-align:center;color:var(--muted)}
+.chk{font-family:var(--f-num);font-size:13px}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.wrap.one{grid-template-columns:minmax(0,1fr);max-width:1100px}
+</style>
+
+<header class="top">
+  <div class="brand">Conciliador MS Cambios<small>Solo transferencias entrantes · todo en hora Argentina (UTC−3)</small></div>
+  <div class="clock" aria-live="off"><b id="clk">--:--:--</b><span id="clkd">cargando hora…</span></div>
+</header>
+
+<main class="wrap one" id="work"></main>
+
+<script>
+(function(){
+"use strict";
+const TZ="America/Argentina/Buenos_Aires", ART_OFF=-3; // Argentina no usa horario de verano
+const WALLETS=[
+ ["eluter","Eluter","El archivo viene en UTC 0: se pasa a hora Argentina restando 3 horas. amount = bruto; fee = comisión."],
+ ["copter","Copter","El CSV trae solo la fecha (sin hora) y viene del más nuevo al más viejo; máximo 7 días por descarga. Lo de último momento: subí capturas de la Actividad o sumalo a mano."],
+ ["universal","Universal Coins",""],["cashwallet","Cash Wallet",""],["hgcash","HG Cash",""],["terra","Terra Wallet",""],
+ ["bitso","Bitso",""],["belo","Belo",""],["brubank","Brubank",""],["uala","Ualá",""],["naranjax","Naranja X",""],
+ ["personalpay","Personal Pay",""],["galicia","Banco Galicia",""],["ciudad","Banco Ciudad",""],["delsol","Banco del Sol",""],
+ ["lbfinanzas","LB Finanzas",""],["telepagos","Telepagos",""],["calfpay","CalfPay",""],["pais","Billetera País",""],["al2","AL2",""],
+ ["otra","Otra",""]];
+const WNAME=Object.fromEntries(WALLETS.map(w=>[w[0],w[1]]));
+const WNOTE=Object.fromEntries(WALLETS.map(w=>[w[0],w[2]]));
+
+/* ---------- utilidades ---------- */
+const $=s=>document.querySelector(s);
+const el=(tag,attrs={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k==="text")e.textContent=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const k of kids){if(k==null||k===false)continue;e.append(k.nodeType?k:document.createTextNode(String(k)))}return e};
+const fmtNum=new Intl.NumberFormat("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=c=>(c<0?"−":"")+fmtNum.format(Math.abs(c)/100);
+const fD=new Intl.DateTimeFormat("es-AR",{timeZone:TZ,day:"2-digit",month:"2-digit",year:"numeric"});
+const fT=new Intl.DateTimeFormat("es-AR",{timeZone:TZ,hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+const fW=new Intl.DateTimeFormat("es-AR",{timeZone:TZ,weekday:"long"});
+const dTxt=t=>fD.format(new Date(t)), hTxt=t=>fT.format(new Date(t));
+const norm=s=>String(s??"").replace(/^[\uFEFF"\s]+|["\s]+$/g,"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+const slug=s=>norm(s).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,60)||"cliente";
+function wallToEpoch(y,mo,d,h,mi,s,offH){return Date.UTC(y,mo-1,d,h||0,mi||0,s||0)-offH*3600000}
+function parsePct(v){if(v==null||v==="")return 0;const n=parseFloat(String(v).replace("%","").replace(",","."));return isFinite(n)?n:0}
+function h53(str){let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<str.length;i++){const ch=str.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (4294967296*(2097151&h2)+(h1>>>0)).toString(36)}
+function parseAmount(v){ // centavos (entero) o null; acepta 1.234,56 · 1234.56 · $ -1.234
+  if(v==null||v==="")return null;
+  if(typeof v==="number")return Math.round(v*100);
+  let s=String(v).replace(/[^\d.,\-]/g,"");if(!/\d/.test(s))return null;
+  const neg=/-/.test(String(v).replace(/^\s*[^-\d]*/,""))||/^\s*\(.*\)\s*$/.test(String(v));s=s.replace(/-/g,"");
+  const lc=s.lastIndexOf(","),ld=s.lastIndexOf(".");
+  if(lc>-1&&ld>-1){ if(lc>ld)s=s.replace(/\./g,"").replace(",",".");else s=s.replace(/,/g,"") }
+  else if(lc>-1){ s=/,\d{1,2}$/.test(s)?s.replace(/\./g,"").replace(",","."):s.replace(/,/g,"") }
+  else if(ld>-1){ if(/^\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"") }
+  const n=parseFloat(s);if(!isFinite(n))return null;
+  return Math.round(n*100)*(neg?-1:1);
+}
+function decAmount(v){const n=typeof v==="number"?v:parseFloat(String(v).replace(/,/g,""));return isFinite(n)?Math.round(n*100):null}
+// fecha/hora → {t, hasTime}; offH = zona del archivo (−3 Argentina, 0 UTC)
+function parseDateTime(dv,hv,offH){
+  let y,mo,d,h=null,mi=0,s=0;
+  if(typeof dv==="number"&&dv>20000&&dv<80000){
+    const D=new Date(Math.round((dv-25569)*86400000));
+    y=D.getUTCFullYear();mo=D.getUTCMonth()+1;d=D.getUTCDate();
+    if(dv%1>1e-9){h=D.getUTCHours();mi=D.getUTCMinutes();s=D.getUTCSeconds()}
+  } else {
+    const str=String(dv??"").trim();if(!str)return null;
+    if(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})$/.test(str)){const t=Date.parse(str.replace(" ","T"));return isFinite(t)?{t,hasTime:true}:null}
+    let m=str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if(m){y=+m[1];mo=+m[2];d=+m[3];if(m[4]!=null){h=+m[4];mi=+m[5];s=+(m[6]||0)}}
+    else if((m=str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:[ ,T-]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?)?/i))){
+      d=+m[1];mo=+m[2];y=+m[3];if(y<100)y+=2000;if(m[4]!=null){h=+m[4];mi=+m[5];s=+(m[6]||0);const ap=(m[7]||"").toLowerCase();if(ap.startsWith("p")&&h<12)h+=12;if(ap.startsWith("a")&&h===12)h=0}
+    } else return null;
+  }
+  if(hv!=null&&hv!==""){
+    if(typeof hv==="number"&&hv<1){const sec=Math.round(hv*86400);h=Math.floor(sec/3600);mi=Math.floor(sec%3600/60);s=sec%60}
+    else{const m=String(hv).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);if(m){h=+m[1];mi=+m[2];s=+(m[3]||0)}}
+  }
+  if(!y||!mo||!d||mo>12||d>31||y<1990||y>2100)return null;
+  return {t:wallToEpoch(y,mo,d,h??0,mi,s,offH),hasTime:h!=null};
+}
+
+/* ---------- estado (vive solo en esta pestaña; no se guarda nada en ningún lado) ---------- */
+let sample=null,dl=null;
+const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0};
+/* ---------- reloj ---------- */
+function tick(){const n=new Date();$("#clk").textContent=hTxt(n);const w=fW.format(n);$("#clkd").textContent=w.charAt(0).toUpperCase()+w.slice(1)+" "+dTxt(n)+" · hora Argentina";updateAges()}
+setInterval(tick,1000);
+
+/* ---------- lectura de planillas (CSV / Excel) ---------- */
+function headerRow(rows){
+  for(let i=0;i<Math.min(rows.length,40);i++){const r=rows[i]||[];const txt=r.filter(x=>typeof x==="string"&&/[a-z]/i.test(x)).length;if(txt>=3&&r.filter(x=>x!==""&&x!=null).length>=3)return i}
+  return 0;
+}
+function detect(rows){
+  const hi=headerRow(rows);const h=(rows[hi]||[]).map(x=>norm(x));
+  if(h.includes("createdat")&&h.includes("amount")&&h.includes("type"))return{kind:"eluter",hi,h};
+  if(h.includes("id coelsa")&&h.includes("importe")&&h.includes("tipo"))return{kind:"copter",hi,h};
+  return{kind:"generic",hi,h};
+}
+function parseEluter(rows,det,fname){
+  const ix=n=>det.h.indexOf(n);const c={id:ix("id"),t:ix("createdat"),ty:ix("type"),a:ix("amount"),f:ix("fee"),st:ix("status"),nm:ix("fromname"),cu:ix("fromcuit")};
+  const out=[];let skipped=0;
+  for(let i=det.hi+1;i<rows.length;i++){const r=rows[i];if(!r||!r[c.t])continue;
+    if(String(r[c.ty]).toUpperCase()!=="DEPOSIT"||(c.st>-1&&String(r[c.st]).toLowerCase()!=="done")){skipped++;continue}
+    const t=Date.parse(String(r[c.t]));const a=decAmount(r[c.a]);if(!isFinite(t)||a==null||a<=0){skipped++;continue}
+    out.push({key:"e:"+r[c.id],id:String(r[c.id]),t,hasTime:true,seq:0,monto:a,feeFile:c.f>-1?decAmount(r[c.f]):null,nombre:String(r[c.nm]??"").trim(),cuit:c.cu>-1?String(r[c.cu]??""):"",src:fname});
+  }
+  return{rows:out,skipped,kind:"Eluter",wallet:"eluter"};
+}
+function parseCopter(rows,det,fname){
+  const ix=n=>det.h.indexOf(n);const c={f:ix("fecha"),ty:ix("tipo"),a:ix("importe"),st:ix("estado"),nm:ix("nombre"),cu:ix("cuit"),co:ix("id coelsa")};
+  const out=[];let skipped=0;const total=rows.length-det.hi-1;
+  for(let i=det.hi+1;i<rows.length;i++){const r=rows[i];if(!r||!r[c.f])continue;
+    if(!norm(r[c.ty]).startsWith("cred")||(c.st>-1&&norm(r[c.st])!=="procesado")){skipped++;continue}
+    const dt=parseDateTime(r[c.f],null,ART_OFF);const a=parseAmount(r[c.a]);if(!dt||a==null||a<=0){skipped++;continue}
+    out.push({key:"c:"+r[c.co],id:String(r[c.co]),t:dt.t,hasTime:false,seq:total-(i-det.hi),monto:a,feeFile:null,nombre:String(r[c.nm]??"").trim(),cuit:String(r[c.cu]??""),src:fname});
+  }
+  return{rows:out,skipped,kind:"Copter",wallet:"copter"};
+}
+// Interpreta las columnas por los títulos de la primera fila
+const IN_RE=/entrante|cr[eé]dit|ingres|dep[oó]sit|recib|entrad|acredit|cobr|incoming|^in$|transferencia recibida|cash ?in/;
+const OUT_RE=/saliente|d[eé]bit|egres|retir|enviad|salid|pago a|outgoing|^out$|withdraw|cash ?out|transferencia enviada/;
+const OK_ST=/aprob|acredit|complet|done|procesad|exitos|^ok$|success|confirm|realizad|finaliz/;
+// Sentido de un movimiento según su texto: manda la palabra que aparece primero ("Débito - Comisión acreditación" es salida)
+function sentido(v){const t=norm(v);const mi=t.search(IN_RE),mo=t.search(OUT_RE);if(mi<0&&mo<0)return "";if(mo<0)return "entra";if(mi<0)return "sale";return mi<mo?"entra":"sale"}
+function autoMap(rows,det){
+  const h=det.h,data=rows.slice(det.hi+1).filter(r=>r&&r.some(x=>x!==""&&x!=null)).slice(0,400);
+  const find=(re,not)=>h.findIndex(x=>re.test(x)&&!(not&&not.test(x)));
+  const findP=(res,not)=>{for(const re of res){const i=find(re,not);if(i>-1)return i}return -1};
+  const colVals=i=>data.map(r=>r[i]).filter(v=>v!==""&&v!=null);
+  const m={offH:ART_OFF,fecha:-1,hora:-1,monto:-1,credito:-1,debito:-1,tipo:-1,estado:-1,nombre:-1,id:-1,cuit:-1};
+  m.fecha=find(/fecha|date|created|^dia$|^d[ií]a$|timestamp|momento/);
+  m.hora=find(/^hora|^time$|horario/);
+  m.credito=find(/^cr[eé]dito|^ingreso|^entrada|^haber|^cr[eé]ditos|monto cr[eé]dito|importe cr[eé]dito/);
+  m.debito=find(/^d[eé]bito|^egreso|^salida|^debe$|^d[eé]bitos|monto d[eé]bito|importe d[eé]bito/);
+  if(m.credito<0||m.debito<0){m.credito=-1;m.debito=-1}
+  m.monto=find(/^monto|^importe|^amount$|^valor|^total$|^cantidad|^monto ars|^importe ars/,/usd|u\$s|d[oó]lar|saldo|fee|comisi/);
+  if(m.monto<0)m.monto=find(/monto|importe|amount|valor/,/usd|u\$s|saldo|fee|comisi/);
+  m.estado=find(/^estado|^status|^situaci/);
+  const cand=h.map((x,i)=>i).filter(i=>/tipo|type|movimiento|concepto|operaci|descripci|detalle|categor|naturaleza/.test(h[i])&&i!==m.monto&&i!==m.fecha);
+  for(const i of cand){const v=colVals(i).map(norm);if(v.some(x=>IN_RE.test(x))||v.some(x=>OUT_RE.test(x))){m.tipo=i;break}}
+  const NOT_N=/destin|^to|beneficiari|account|cuenta|cbu|cvu|usd|banco|bank|alias|cuit|cuil|dni|id$|monto|importe|saldo|moneda|precio|fecha/;
+  m.nombre=findP([/^nombre$|^name$/,/fromname|from name|remitente|ordenante|originante|nombre (del )?(origen|emisor|remitente|ordenante|pagador)/,/nombre|name|titular|contraparte|emisor|pagador|^de$|origen|cliente/],NOT_N);
+  if(m.nombre<0)m.nombre=find(/cbu|cvu|cuenta origen|origen/,/destin|monto|moneda|saldo/);
+  m.id=find(/coelsa|^id$|id operaci|nro|n[uú]mero de operaci|referencia|comprobante|transacci|^id /,/web|cuenta|cbu|cvu/);
+  m.cuit=findP([/fromcuit|cuit (del )?(origen|emisor|remitente|ordenante)/,/cuit|cuil|dni|documento/],/destin|^to|beneficiari/);
+  if(m.fecha<0||(m.monto<0&&m.credito<0))return null;
+  const fv=colVals(m.fecha).map(String);
+  if(/utc/.test(h[m.fecha])||fv.slice(0,20).some(v=>/Z$|[+-]00:?00$/.test(v)))m.offH=0;
+  if(m.estado>-1&&!colVals(m.estado).map(norm).some(v=>OK_ST.test(v)))m.estado=-1;
+  // validar: que la mayoría de las filas se lean
+  const smp=data.slice(0,60);let okn=0;
+  for(const r of smp){const am=m.credito>-1?[r[m.credito],r[m.debito]]:[r[m.monto]];if(parseDateTime(r[m.fecha],m.hora>-1?r[m.hora]:null,m.offH)&&am.some(v=>parseAmount(v)!=null))okn++}
+  if(!smp.length||okn<smp.length*0.6)return null;
+  m.header=h;return m;
+}
+function parseGeneric(rows,det,map,fname){
+  const out=[];let skipped=0;const seen={};const off=map.offH??ART_OFF;
+  const data=[];for(let i=det.hi+1;i<rows.length;i++)data.push(rows[i]);
+  const parsed=data.map(r=>r?parseDateTime(r[map.fecha],map.hora>-1?r[map.hora]:null,off):null);
+  const ts=parsed.filter(Boolean).map(p=>p.t);const newestFirst=ts.length>1&&ts[0]>ts[ts.length-1];
+  data.forEach((r,j)=>{
+    if(!r||!r.some(x=>x!==""&&x!=null))return;const dt=parsed[j];
+    let a=null;
+    if(map.credito>-1){a=parseAmount(r[map.credito]);if(a==null||a===0){skipped++;return}a=Math.abs(a)}
+    else{a=parseAmount(r[map.monto]);if(a==null){skipped++;return}
+      if(map.tipo>-1){const dir=sentido(r[map.tipo]);if(dir==="sale"||a<0||(dir!=="entra"&&a<=0)){skipped++;return}}
+      else if(a<=0){skipped++;return}}
+    if(!dt){skipped++;return}
+    if(map.estado>-1&&!OK_ST.test(norm(r[map.estado]))){skipped++;return}
+    const nombre=map.nombre>-1?String(r[map.nombre]??"").trim():"";
+    const id=map.id>-1?String(r[map.id]??"").trim():"";
+    let key=id?"g:"+id:"g:"+dt.t+"|"+a+"|"+norm(nombre);if(!id){seen[key]=(seen[key]||0)+1;key+="#"+seen[key]}
+    out.push({key,id,t:dt.t,hasTime:dt.hasTime,seq:newestFirst?data.length-j:j,monto:a,feeFile:null,nombre,cuit:map.cuit>-1?String(r[map.cuit]??""):"",src:fname});
+  });
+  return{rows:out,skipped,kind:"Columnas leídas de los títulos"};
+}
+async function mapWithClaude(rows,det){
+  if(!sample)return null;
+  const head=rows[det.hi]||[];const ex=rows.slice(det.hi+1,det.hi+7);
+  const prompt="Sos un experto en extractos bancarios argentinos. Te paso los títulos de columnas (fila 0) y 6 filas de ejemplo de un extracto. Decime qué columna es cada cosa, con su índice (empieza en 0) o -1 si no existe.\n"+
+   "Títulos: "+JSON.stringify(head)+"\nFilas: "+JSON.stringify(ex)+"\n"+
+   'Respondé SOLO este JSON: {"fecha":n,"hora":n,"monto":n,"credito":n,"debito":n,"tipo":n,"estado":n,"nombre":n,"id":n,"cuit":n,"zona":"ART o UTC"}. '+
+   '"monto" es la columna con el importe en pesos si hay una sola; si hay dos columnas separadas para entradas y salidas usá "credito" y "debito" y poné monto -1. "tipo" es la columna que dice si entra o sale. "nombre" es quien manda la plata. "id" es el número único de la operación. "zona" es UTC solo si las horas están en UTC.';
+  try{const j=await sample.json(prompt,{modelTier:"quick"});
+    const m={offH:j.zona==="UTC"?0:ART_OFF};for(const k of["fecha","hora","monto","credito","debito","tipo","estado","nombre","id","cuit"])m[k]=Number.isInteger(j[k])?j[k]:-1;
+    if(m.fecha<0||(m.monto<0&&m.credito<0))return null;m.header=det.h;return m;
+  }catch(e){return null}
+}
+async function readSheet(f){
+  const buf=await f.arrayBuffer();let wb;
+  if(/\.(csv|txt|tsv)$/i.test(f.name)){const txt=new TextDecoder("utf-8").decode(buf).replace(/^\uFEFF+/,"");wb=XLSX.read(txt,{type:"string",raw:true})}
+  else wb=XLSX.read(buf,{type:"array",raw:true,cellDates:false});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""}).map(r=>r.map(v=>typeof v==="string"?v.replace(/^\uFEFF+/,"").trim():v));
+}
+
+/* ---------- PDF e imágenes: Claude lee 2 veces y se comparan ---------- */
+const isImg=f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(f.name);
+const isPdf=f=>f.type==="application/pdf"||/\.pdf$/i.test(f.name);
+async function pdfPages(f){
+  if(!window.pdfjsLib)throw new Error("No se pudo cargar el lector de PDF.");
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise;
+  const texts=[],imgs=[],pages=[];
+  for(let p=1;p<=doc.numPages;p++){const pg=await doc.getPage(p);const tc=await pg.getTextContent();
+    pages.push(tc.items.filter(it=>it.str!=null).map(it=>({s:it.str,x:it.transform[4],y:it.transform[5],w:it.width,h:Math.abs(it.transform[3])||it.height})));
+    const lines=new Map();for(const it of tc.items){const y=Math.round(it.transform[5]);const k=[...lines.keys()].find(k=>Math.abs(k-y)<3)??y;lines.set(k,(lines.get(k)||[]).concat([[it.transform[4],it.str]]))}
+    const txt=[...lines.entries()].sort((a,b)=>b[0]-a[0]).map(([,arr])=>arr.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join("  ").trim()).filter(Boolean).join("\n");
+    texts.push(txt);
+    if(txt.replace(/\s/g,"").length<40){const vp=pg.getViewport({scale:2});const cv=document.createElement("canvas");cv.width=vp.width;cv.height=vp.height;await pg.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;imgs.push(await new Promise(r=>cv.toBlob(r,"image/png")))}
+  }
+  return{texts,imgs,pages};
+}
+/* ---------- PDF con texto: se arma la tabla por posición de columnas, en el navegador y sin Claude ---------- */
+const HDR_RE=/fecha|date|monto|importe|amount|tipo|type|saldo|estado|status|nombre|titular|hora|cuit|^id|coelsa|operaci|concepto|descrip|moneda|cbu|cvu|cr[eé]dito|d[eé]bito|referencia|detalle|movimiento/;
+const AMT_HDR=/monto|importe|amount|cr[eé]dito|d[eé]bito|valor|haber|^debe/;
+const AMT_NOT=/saldo|origen|usd|precio|moneda/;
+const IDLIKE=/coelsa|^id|cbu|cvu|cuit|cuil|referencia|operaci|comprobante|transacci/;
+function pdfLines(items){ // items de una página → renglones ordenados de arriba a abajo, con celdas (texto pegado)
+  const its=items.filter(i=>i.s&&i.s.trim()).map(i=>({...i,s:i.s}));
+  its.sort((a,b)=>b.y-a.y||a.x-b.x);
+  const lines=[];
+  for(const it of its){const L=lines.find(l=>Math.abs(l.y-it.y)<=Math.max(2,it.h*0.35));if(L)L.items.push(it);else lines.push({y:it.y,h:it.h,items:[it]})}
+  lines.sort((a,b)=>b.y-a.y);
+  for(const l of lines){l.items.sort((a,b)=>a.x-b.x);const cells=[];
+    for(const it of l.items){const c=cells[cells.length-1];const gap=c?it.x-(c.x1):1e9;const cw=Math.max(it.h,1)*0.6;
+      if(c&&gap<cw*1.2){c.s+=(gap>cw*0.25&&!/\s$/.test(c.s)?" ":"")+it.s;c.x1=Math.max(c.x1,it.x+it.w)}else cells.push({s:it.s,x0:it.x,x1:it.x+it.w})}
+    for(const c of cells)c.s=c.s.replace(/\s+/g," ").trim();
+    l.cells=cells.filter(c=>c.s);l.h=Math.max(...l.items.map(i=>i.h));}
+  return lines.filter(l=>l.cells.length);
+}
+function pdfTable(pages){
+  let cols=null;const out=[];
+  const isHeader=l=>l.cells.length>=3&&l.cells.filter(c=>HDR_RE.test(norm(c.s))&&!/\d{2}[\/-]\d{2}/.test(c.s)).length>=3;
+  const colOf=c=>{let best=-1,bo=-1;for(let i=0;i<cols.length;i++){const a=cols[i].x0,b=i+1<cols.length?cols[i+1].x0:1e9;const ov=Math.min(c.x1,b)-Math.max(c.x0,a);if(ov>bo){bo=ov;best=i}}
+    if(bo<=0){let d=1e9;for(let i=0;i<cols.length;i++){const dd=Math.abs((c.x0+c.x1)/2-(cols[i].x0+cols[i].x1)/2);if(dd<d){d=dd;best=i}}}return best};
+  const join=(a,b,ci)=>{if(!a)return b;if(/\d$/.test(a)&&/^\d/.test(b))return a+b;if(IDLIKE.test(norm(cols[ci].s)))return a+b;return a+" "+b};
+  const FULLD=/^\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}-\d{1,2}-\d{1,2})/;
+  let rec=null;
+  for(const pg of pages){
+    const lines=pdfLines(pg);const hi=lines.findIndex(isHeader);
+    if(!cols&&hi<0)continue;
+    if(!cols)cols=lines[hi].cells.map(c=>({...c}));
+    const fc=cols.findIndex(c=>/fecha|date/.test(norm(c.s)));
+    // una fila cortada al final de la página sigue arriba de la siguiente (se nota porque la fecha quedó incompleta)
+    let carry=rec&&fc>-1&&!FULLD.test(rec[fc]);let prev=null,prevRec=false,inHdr=false;
+    for(let k=(hi>-1?hi:0);k<lines.length;k++){const l=lines[k];
+      if(isHeader(l)){inHdr=true;prev=l;prevRec=false;continue}
+      const tight=prev&&(prev.y-l.y)<=Math.max(prev.h,l.h)*1.75;
+      const row=new Array(cols.length).fill("");for(const c of l.cells){const i=colOf(c);row[i]=row[i]?row[i]+" "+c.s:c.s}
+      let starts=row.some((v,i)=>v&&AMT_HDR.test(norm(cols[i].s))&&!AMT_NOT.test(norm(cols[i].s))&&/\d/.test(v)&&parseAmount(v)!=null);
+      if(starts&&fc>-1&&!/^\s*\d{1,4}[\/\-.]\d{1,2}/.test(row[fc]))starts=false; // sin fecha al principio: es continuación
+      if(inHdr&&tight&&!starts){if(!out.length)l.cells.forEach(c=>{cols[colOf(c)].s+=c.s});prev=l;continue} // título de columna en 2 renglones
+      inHdr=false;
+      if(starts){rec=row;out.push(rec);carry=false;prevRec=true}
+      else if(rec&&((prevRec&&tight)||carry)){row.forEach((v,i)=>{if(v)rec[i]=join(rec[i],v,i)});prevRec=true}
+      else {prevRec=false;carry=false}
+      prev=l;
+    }
+  }
+  if(!cols||!out.length)return null;
+  return [cols.map(c=>c.s.replace(/\s+/g," ").trim()),...out];
+}
+
+function visionPrompt(wallet,extra,pass){
+  const now=new Date();
+  return "Lectura "+pass+". Sos un lector de extractos y capturas de billeteras argentinas ("+wallet+"). "+extra+
+  "\nHoy es "+dTxt(now)+" "+hTxt(now)+" (hora Argentina). Pasá CADA movimiento visible a JSON, copiando los números EXACTAMENTE como figuran, con sus centavos. No inventes, no redondees, no completes nada que no se vea. Si dice 'hoy' o 'ayer', convertilo a la fecha. Si no figura el año, usá el de hoy. Si una fila está cortada o no se lee, no la pongas y contala en ilegibles.\n"+
+  'Respondé SOLO JSON: {"filas":[{"fecha":"dd/mm/aaaa","hora":"hh:mm:ss o hh:mm o vacío","sentido":"entra o sale","monto":"importe con punto decimal y sin separador de miles, ej 44073.00","nombre":"quién manda o recibe","id":"número de operación si figura, si no vacío"}],"ilegibles":0,"zona":"ART o UTC"}';
+}
+function sig(r){return r.fecha+"|"+(r.hora||"").slice(0,5)+"|"+r.monto}
+async function readVisual(f,wallet){
+  if(!sample)throw new Error("Este PDF no trae texto (es una imagen escaneada) o es una foto, y eso acá no se puede leer solo. Bajá el extracto en Excel, CSV o PDF desde la billetera, o sumá esas transferencias a mano en «Sumar una transferencia a mano».");
+  let parts=[];
+  if(isPdf(f)){const{texts,imgs}=await pdfPages(f);
+    const txt=texts.join("\n\n--- página ---\n\n");
+    if(txt.replace(/\s/g,"").length>200)for(let i=0;i<texts.length;i+=4)parts.push({text:texts.slice(i,i+4).join("\n\n--- página ---\n\n")});
+    if(imgs.length)for(let i=0;i<imgs.length;i+=3)parts.push({imgs:imgs.slice(i,i+3)});
+  } else parts.push({imgs:[f]});
+  const lim=await sample.limits().catch(()=>null);
+  if(parts.some(p=>p.imgs)&&!lim?.images)throw new Error("Esta vista no deja mandarle imágenes a Claude. Abrí el conciliador en claude.ai.");
+  const runPass=async pass=>{const all=[];let ileg=0,zona="ART";
+    for(const p of parts){
+      const extra=p.text?"Este es el texto de un PDF de extracto:\n\"\"\"\n"+p.text+"\n\"\"\"":"En la(s) imagen(es) hay capturas o páginas del extracto.";
+      const j=await sample.json(visionPrompt(wallet,extra,pass),{images:p.imgs,modelTier:"default",cache:false});
+      for(const r of (j.filas||[]))all.push(r);ileg+=+j.ilegibles||0;if(j.zona==="UTC")zona="UTC";}
+    return{all,ileg,zona}};
+  const [A,B]=await Promise.all([runPass("A"),runPass("B")]);
+  const clean=r=>{const m=parseAmount(String(r.monto||"").replace(/,/g,""));return{...r,monto:m,fecha:String(r.fecha||"").trim(),hora:String(r.hora||"").trim(),sentido:norm(r.sentido)}};
+  const a=A.all.map(clean),b=B.all.map(clean);
+  const pool=new Map();for(const r of b){const k=sig(r);(pool.get(k)||pool.set(k,[]).get(k)).push(r)}
+  const ok=[],dud=[];
+  for(const r of a){const k=sig(r);const arr=pool.get(k);if(arr&&arr.length){arr.pop();ok.push(r)}else dud.push({r,de:"Lectura A"})}
+  for(const arr of pool.values())for(const r of arr)dud.push({r,de:"Lectura B"});
+  const off=(A.zona==="UTC"&&B.zona==="UTC")?0:ART_OFF;
+  const toRow=(r,i,src)=>{const dt=parseDateTime(r.fecha,r.hora||null,off);if(!dt||r.monto==null)return null;
+    const k="v:"+(r.id?r.id:dt.t+"|"+r.monto+"|"+norm(r.nombre)+"#"+i);
+    return{key:k,id:r.id||"",t:dt.t,hasTime:dt.hasTime,seq:0,monto:Math.abs(r.monto),feeFile:null,nombre:String(r.nombre||"").trim(),cuit:"",src:src,visual:true,entra:!OUT_RE.test(r.sentido)||IN_RE.test(r.sentido)}};
+  const cnt={};const rows=[];let skipped=0;
+  for(const r of ok){const kk=sig(r);cnt[kk]=(cnt[kk]||0)+1;const x=toRow(r,cnt[kk],f.name+" (leído 2 veces, coincide)");if(!x){skipped++;continue}if(!x.entra){skipped++;continue}rows.push(x)}
+  const dudas=dud.map(({r,de},i)=>({de,row:toRow(r,"d"+i,f.name+" ("+de+", no coincidió)"),raw:r})).filter(d=>d.row&&d.row.entra);
+  return{rows,skipped,kind:"Leído por Claude (2 lecturas)",dudas,ileg:Math.max(A.ileg,B.ileg),na:a.length,nb:b.length};
+}
+
+/* ---------- carga de archivos ---------- */
+async function parseFile(f,walletHint,cuenta){
+  if(isPdf(f)){
+    let tab=null;try{const{pages}=await pdfPages(f);tab=pdfTable(pages)}catch(e){}
+    if(tab){const det=detect(tab);let map=autoMap(tab,det)||await mapWithClaude(tab,det);
+      if(map){const r=parseGeneric(tab,det,map,f.name);if(r.rows.length){r.kind="PDF leído por columnas";r.map=map;return r}}}
+    return readVisual(f,walletHint||"billetera");
+  }
+  if(isImg(f))return readVisual(f,walletHint||"billetera");
+  const rows=await readSheet(f);const det=detect(rows);
+  if(det.kind==="eluter")return parseEluter(rows,det,f.name);
+  if(det.kind==="copter")return parseCopter(rows,det,f.name);
+  let map=(cuenta?.mapeo&&sameHeader(cuenta.mapeo.header,det.h))?cuenta.mapeo:autoMap(rows,det);
+  if(!map)map=await mapWithClaude(rows,det);
+  if(!map)throw new Error("No pude identificar las columnas de fecha y monto en este archivo. Revisá que la primera fila tenga los títulos.");
+  const r=parseGeneric(rows,det,map,f.name);r.map=map;return r;
+}
+async function loadFiles(list){
+  for(const f of list){
+    const box={name:f.name,status:"leyendo",rows:[],skipped:0,kind:"",dudas:[]};S.files.push(box);render();
+    try{
+      const r=await parseFile(f,walletName(),null);Object.assign(box,r,{status:"ok"});
+      const fn=norm(f.name).replace(/[^a-z]/g,"");const byName=WALLETS.find(([v,n])=>v!=="otra"&&fn.includes(norm(n).replace(/[^a-z]/g,"")));
+      if(S.files.filter(x=>x.status==="ok").length===1&&(r.wallet||byName))S.billetera=r.wallet||byName[0];
+    }catch(err){box.status="error";box.err=String(err?.message||err?.code||err)}
+    render();
+  }
+}
+const walletName=()=>S.billetera==="otra"?(S.otra||"Otra"):WNAME[S.billetera];
+
+/* ---------- cálculo ---------- */
+// Orden cronológico: fecha y hora; dentro de un mismo momento (o un mismo día sin hora), el orden del archivo.
+const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
+function allRows(){
+  const pct=parsePct(S.fee);const map=new Map();
+  for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows)if(!map.has(r.key))map.set(r.key,r);for(const d of (f.dudas||[]))if(d.ok&&!map.has(d.row.key))map.set(d.row.key,d.row)}
+  for(const m of S.mans)map.set(m.key,m);
+  // Filas sin hora: dentro de un mismo día, el orden lo da el archivo que más filas trae de ese día; las que solo están en otros van después.
+  const byDay=new Map();for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(r.hasTime)continue;const d=dTxt(r.t);if(!byDay.has(d))byDay.set(d,[]);const lst=byDay.get(d);let e=lst.find(x=>x.f===f);if(!e)lst.push(e={f,rows:[]});e.rows.push(r)}}
+  const seqFix=new Map();for(const lst of byDay.values()){if(lst.length<2)continue;lst.sort((a,b)=>b.rows.length-a.rows.length);let k=0;for(const e of lst)for(const r of e.rows.slice().sort((a,b)=>a.seq-b.seq))if(!seqFix.has(r.key))seqFix.set(r.key,k++)}
+  for(const[k,s]of seqFix){const r=map.get(k);if(r&&!r.manual)map.set(k,{...r,seq:s})}
+  return [...map.values()].map(r=>({...r,bruto:r.monto,com:r.feeFile!=null?r.feeFile:Math.round(r.monto*pct/100)})).sort(cmp);
+}
+function compute(){
+  const rows=allRows();const R={rows,sel:[],cut:null,msgs:[],need:false,n:0,bruto:0,com:0,neto:0,check:{ok:false}};
+  if(!rows.length)return R;
+  let start=0;
+  if(S.first){start=0}
+  else if(S.cut){const i=rows.findIndex(r=>r.key===S.cut.key);
+    if(i<0){R.need=true;R.msgs.push(["x","La transferencia elegida ya no está en lo cargado (¿quitaste el archivo?). Elegila de nuevo."]);return R}
+    R.cut=rows[i];start=i+1}
+  else {R.need=true;return R}
+  let sel=rows.slice(start);
+  const H=S.hasta;
+  if(H.mode==="key"&&H.key){const j=sel.findIndex(r=>r.key===H.key);if(j>-1)sel=sel.slice(0,j+1);else R.msgs.push(["w","La transferencia elegida como final quedó antes del inicio: se cuenta todo lo nuevo."])}
+  else if(H.mode==="time"&&H.t!=null){sel=sel.filter(r=>r.t<=H.t);
+    if(sel.some(r=>!r.hasTime&&dTxt(r.t)===dTxt(H.t)))R.msgs.push(["w","Hay transferencias sin hora del "+dTxt(H.t)+": con corte por hora entran todas las de ese día. Para cortar justo, elegí la transferencia final."])}
+  R.sel=sel;
+  // Cuenta 1: suma en orden
+  let b1=0,c1=0;for(const r of sel){b1+=r.bruto;c1+=r.com}
+  // Cuenta 2: desde cero por otro camino: compara cada fila contra el corte y el final, recorre al revés y suma en BigInt
+  const cutR=R.cut,endR=H.mode==="key"&&H.key?rows.find(r=>r.key===H.key):null;
+  let b2=0n,c2=0n,n2=0;
+  for(let i=rows.length-1;i>=0;i--){const r=rows[i];
+    if(cutR&&cmp(r,cutR)<=0)continue;
+    if(endR&&(!cutR||cmp(endR,cutR)>0)&&cmp(r,endR)>0)continue;
+    if(H.mode==="time"&&H.t!=null&&r.t>H.t)continue;
+    b2+=BigInt(r.bruto);c2+=BigInt(r.com);n2++}
+  R.n=sel.length;R.bruto=b1;R.com=c1;R.neto=b1-c1;
+  R.check={b2:Number(b2),c2:Number(c2),n2,ok:BigInt(b1)===b2&&BigInt(c1)===c2&&n2===R.n};
+  return R;
+}
+
+/* ---------- pantalla ---------- */
+function dropZone(text,sub){
+  const d=el("label",{class:"drop"},el("input",{type:"file",multiple:true,accept:".csv,.tsv,.txt,.xlsx,.xls,.pdf,image/*",onchange:e=>{loadFiles([...e.target.files]);e.target.value=""}}),
+    el("div",{},el("b",{text:text})),el("div",{class:"small",text:sub}));
+  for(const ev of["dragover","dragenter"])d.addEventListener(ev,e=>{e.preventDefault();d.classList.add("on")});
+  for(const ev of["dragleave","drop"])d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove("on")});
+  d.addEventListener("drop",e=>{if(e.dataTransfer?.files?.length)loadFiles([...e.dataTransfer.files])});
+  return d;
+}
+function fileLine(f){
+  const st=f.status==="ok"?el("span",{class:"pill o",text:"leído"}):f.status==="error"?el("span",{class:"pill x",text:"error"}):el("span",{class:"pill w"},el("span",{class:"spin"})," leyendo");
+  return el("div",{},st,el("span",{text:f.name}),
+    f.status==="ok"?el("span",{class:"muted small",text:f.kind+" · "+f.rows.length+" entrantes"+(f.skipped?" · "+f.skipped+" descartadas (salientes o no acreditadas)":"")+(f.na!=null?" · lectura A "+f.na+" filas, B "+f.nb:"")+(f.ileg?" · "+f.ileg+" ilegibles":"")}):null,
+    f.status==="leyendo"&&(isPdfName(f.name)||isImgName(f.name))?el("span",{class:"muted small",text:"Claude lo está leyendo dos veces para comparar…"}):null,
+    f.status==="error"?el("span",{class:"small",style:"color:var(--bad)",text:f.err}):null,
+    el("button",{class:"b small",type:"button",text:"Quitar",onclick:()=>{S.files=S.files.filter(x=>x!==f);render()}}));
+}
+const isPdfName=n=>/\.pdf$/i.test(n),isImgName=n=>/\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(n);
+function render(){
+  const w=$("#work");const keepScroll=window.scrollY;w.textContent="";const R=compute();
+  // 0 · datos
+  const ws=el("select",{onchange:e=>{S.billetera=e.target.value;render()}},...WALLETS.map(([v,n])=>el("option",{value:v,selected:v===S.billetera,text:n})));
+  w.append(el("section",{class:"panel stack"},el("h2",{text:"Cliente y billetera"}),
+    el("div",{class:"grid2"},
+      el("label",{},"Cliente (para el nombre del archivo)",el("input",{value:S.cliente,placeholder:"Ej.: Gélica",onchange:e=>{S.cliente=e.target.value.trim()}})),
+      el("label",{},"Billetera",ws),
+      S.billetera==="otra"?el("label",{},"Nombre de la billetera",el("input",{value:S.otra,onchange:e=>{S.otra=e.target.value.trim();render()}})):null,
+      el("label",{},"Comisión de la billetera % (interno)",el("input",{value:S.fee,inputmode:"decimal",placeholder:"Ej.: 0,4",onchange:e=>{S.fee=e.target.value;render()}}))),
+    WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null));
+  // 1 · extracto
+  const last=R.rows.length?R.rows[R.rows.length-1]:null;
+  const s1=el("section",{class:"panel stack"},el("h2",{text:"1 · Extracto"}),
+    dropZone("Subí el extracto o las capturas","CSV, Excel, PDF o fotos (JPG, PNG…). Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes."));
+  if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.dudas?.length)fl.append(dudasBox(f))}s1.append(fl)}
+  if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
+  s1.append(manualBox());w.append(s1);
+  // 2 · última de la liquidación anterior
+  const s2=el("section",{class:"panel stack"},el("h2",{text:"2 · Última transferencia de la liquidación anterior"}));
+  if(!R.rows.length)s2.append(el("div",{class:"small muted",text:"Primero subí el extracto."}));
+  else{
+    s2.append(el("div",{class:"small",text:"Buscá la última transferencia que entró en la liquidación anterior. Esa NO se cuenta; se cuenta todo lo que entró después."}));
+    if(S.cut&&!S.first&&R.cut)s2.append(el("div",{class:"note o"},el("b",{text:"Elegida: "}),txLine(R.cut)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.cut=null;S.picker="cut";render()}})));
+    for(const[k,m]of R.msgs)s2.append(el("div",{class:"note "+k,text:m}));
+    if(!S.cut||S.picker==="cut"||!R.cut){if(!S.first)s2.append(picker(R.rows,r=>{S.cut={key:r.key};S.picker=null;S.pickQ="";S.hasta={mode:"all"};render()}))}
+    s2.append(el("label",{style:"flex-direction:row;align-items:center;gap:8px;color:var(--ink)"},el("input",{type:"checkbox",checked:S.first,onchange:e=>{S.first=e.target.checked;render()}}),"Es la primera liquidación de este cliente: contar todo el extracto"));
+  }
+  w.append(s2);
+  // 3 · liquidación
+  const s3=el("section",{class:"panel stack"},el("h2",{text:"3 · Liquidación"}));
+  if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?"Elegí arriba la última transferencia de la liquidación anterior.":"Subí un extracto para ver la liquidación."}));w.append(s3);window.scrollTo(0,keepScroll);return}
+  s3.append(el("div",{class:"row"},el("label",{},"Hasta",el("select",{onchange:e=>{S.hasta={mode:e.target.value};if(e.target.value==="key")S.picker="end";render()}},
+      ...[["all","Todo lo cargado (hasta ahora)"],["time","Una fecha y hora"],["key","Una transferencia (incluida)"]].map(([v,t])=>el("option",{value:v,selected:S.hasta.mode===v,text:t})))),
+    S.hasta.mode==="time"?el("label",{},"Fecha y hora (Argentina)",el("input",{type:"datetime-local",step:"1",value:S.hasta.tTxt||"",onchange:e=>{const v=e.target.value,m=v.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);S.hasta={mode:"time",tTxt:v,t:m?wallToEpoch(+m[1],+m[2],+m[3],+m[4],+m[5],+(m[6]||0),ART_OFF):null};render()}})):null,
+    S.hasta.mode==="key"?el("button",{class:"b",type:"button",text:S.hasta.key?"Cambiar":"Elegir",onclick:()=>{S.picker=S.picker==="end"?null:"end";render()}}):null));
+  if(S.hasta.mode==="key"&&S.hasta.key)s3.append(el("div",{class:"small"},"Hasta: ",txLine(R.rows.find(r=>r.key===S.hasta.key))));
+  if(S.picker==="end"){const base=R.cut?R.rows.slice(R.rows.indexOf(R.cut)+1):R.rows;s3.append(picker(base,r=>{S.hasta={mode:"key",key:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que entra en esta liquidación."))}
+  s3.append(el("div",{class:"kpis"},kpi("Entró (bruto)",money(R.bruto),"main"),kpi("Transferencias",String(R.n)),kpi("Comisión billetera",money(R.com),"int"),kpi("Neto en la cuenta",money(R.neto),"int")));
+  if(R.sel.length){const a=R.sel[0],b=R.sel[R.sel.length-1];s3.append(el("div",{class:"small muted",text:"Desde "+dTxt(a.t)+(a.hasTime?" "+hTxt(a.t):"")+" hasta "+dTxt(b.t)+(b.hasTime?" "+hTxt(b.t):"")+" (hora Argentina)."}))}
+  const nd=S.files.flatMap(f=>f.dudas||[]).filter(d=>!d.ok&&!d.no).length;
+  if(nd)s3.append(el("div",{class:"note w",text:nd+" filas de capturas no coincidieron entre las dos lecturas y no se cuentan hasta que las revises (arriba, en el extracto)."}));
+  if(S.files.some(f=>f.status==="leyendo"))s3.append(el("div",{class:"note w",text:"Todavía se están leyendo archivos: esperá a que terminen."}));
+  s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
+    el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
+  const can=R.n&&R.check.ok&&!S.files.some(f=>f.status==="leyendo");
+  s3.append(el("div",{class:"row"},
+    el("button",{class:"b p",type:"button",disabled:!can,text:"Copiar extracto para el cliente",onclick:e=>copyClient(R,e.target)}),
+    el("button",{class:"b",type:"button",disabled:!can,text:"Copiar detalle interno",onclick:e=>copyInternal(R,e.target)}),
+    canDl()?el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel del cliente",onclick:()=>exportClient(R)}):null,
+    canDl()?el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel interno",onclick:()=>exportInternal(R)}):null));
+  s3.append(el("div",{class:"small muted",text:"«Copiar» deja la tabla lista para pegar en Excel o Google Sheets (Ctrl+V / Cmd+V): cada dato cae en su columna."}));
+  s3.append(el("div",{class:"small muted",text:"El extracto del cliente muestra cada transferencia en bruto, con fecha y hora argentina, sin comisión. Anotá cuál fue la última transferencia (la última fila): es la que vas a elegir en la próxima liquidación."}));
+  const tb=el("tbody");if(R.cut)tb.append(rowTr(R.cut,"cut","Anterior (no va)"));
+  R.sel.slice(0,S.showN).forEach((r,i)=>tb.append(rowTr(r,i===R.sel.length-1?"cut":"",i===R.sel.length-1?(i+1)+" · última":String(i+1))));
+  s3.append(el("div",{class:"tw"},el("table",{},el("thead",{},el("tr",{},...["#","Fecha","Hora","Nombre"].map(t=>el("th",{text:t})),el("th",{class:"n",text:"Bruto"}),el("th",{class:"n",text:"Comisión"}),el("th",{text:"ID"}),el("th",{text:"Origen"}),el("th",{text:""}))),tb)));
+  if(R.sel.length>S.showN)s3.append(el("button",{class:"b",type:"button",text:"Mostrar más ("+(R.sel.length-S.showN)+")",onclick:()=>{S.showN+=1000;render()}}));
+  w.append(s3);
+  w.append(el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,ask:false});render()}else{S.ask=true;render()}}}),
+    S.ask?el("span",{class:"small",text:"Tocá de nuevo para confirmar."}):null));
+  updateAges();window.scrollTo(0,keepScroll);
+}
+function dudasBox(f){
+  const box=el("div",{class:"panel stack",style:"background:var(--bg)"},el("b",{text:"Filas que Claude no leyó igual las dos veces ("+f.dudas.length+"). Confirmá las que estén bien mirando la captura:"}));
+  const tb=el("tbody");
+  for(const d of f.dudas){const r=d.row;
+    tb.append(el("tr",{},el("td",{text:d.de}),el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):""}),el("td",{text:r.nombre}),el("td",{class:"n",text:money(r.monto)}),
+      el("td",{},d.ok?el("span",{class:"pill o",text:"sumada"}):d.no?el("span",{class:"pill x",text:"descartada"}):el("span",{class:"row"},
+        el("button",{class:"b small",type:"button",text:"Está bien",onclick:()=>{d.ok=true;render()}}),el("button",{class:"b d small",type:"button",text:"Descartar",onclick:()=>{d.no=true;render()}})))))}
+  box.append(el("div",{class:"tw",style:"max-height:260px"},el("table",{},tb)));return box;
+}
+function kpi(l,v,cls=""){return el("div",{class:"kpi "+cls},el("div",{class:"l",text:l}),el("div",{class:"v",text:v}))}
+function txLine(r){if(!r)return el("span",{text:"—"});return el("span",{text:dTxt(r.t)+(r.hasTime?" "+hTxt(r.t):" (sin hora)")+" · "+(r.nombre||"sin nombre")+" · "+money(r.bruto??r.monto)+(r.id?" · ID "+r.id:"")})}
+function rowTr(r,cls,lab){
+  return el("tr",{class:cls},el("td",{class:"m",text:lab}),el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):"sin hora"}),el("td",{text:r.nombre||"—"}),
+    el("td",{class:"n",text:money(r.bruto)}),el("td",{class:"n muted",text:money(r.com)}),el("td",{class:"m",text:r.id||""}),el("td",{class:"m",text:r.src}),
+    el("td",{},r.manual?el("button",{class:"b d small",type:"button",text:"Borrar",onclick:()=>{S.mans=S.mans.filter(m=>m.key!==r.key);render()}}):null));
+}
+function picker(rows,onPick,hint){
+  const box=el("div",{class:"stack"});const q=el("input",{type:"search",placeholder:"Buscá por nombre, monto (ej. 44073), ID o fecha (ej. 03/12)",value:S.pickQ||""});
+  const list=el("div",{class:"tw",style:"max-height:380px"});
+  const draw=()=>{S.pickQ=q.value;const t=norm(q.value),raw=q.value.trim(),digits=raw.replace(/[^\d]/g,"");
+    let hits=rows;
+    if(t)hits=rows.filter(r=>norm(r.nombre).includes(t)||(r.id&&norm(r.id).includes(t))||(raw.includes("/")&&dTxt(r.t).includes(raw))||(digits.length>=2&&!raw.includes("/")&&(String(Math.floor(r.bruto/100)).includes(digits)||String(r.bruto).includes(digits))));
+    const shown=hits.slice(-300).reverse();const tb=el("tbody");
+    for(const r of shown)tb.append(el("tr",{},el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):"sin hora"}),el("td",{text:r.nombre||"—"}),el("td",{class:"n",text:money(r.bruto)}),el("td",{class:"m",text:r.id||""}),
+      el("td",{},el("button",{class:"b p small",type:"button",text:"Es esta",onclick:()=>onPick(r)}))));
+    list.textContent="";
+    if(shown.length)list.append(el("table",{},el("thead",{},el("tr",{},...["Fecha","Hora","Nombre"].map(x=>el("th",{text:x})),el("th",{class:"n",text:"Monto"}),el("th",{text:"ID"}),el("th",{text:""}))),tb));
+    else list.append(el("div",{class:"empty small",text:"No hay transferencias que coincidan."}));
+    cnt.textContent=hits.length+" de "+rows.length+" transferencias"+(hits.length>300?" (se muestran las 300 más nuevas)":"")+". Las más nuevas, primero."};
+  const cnt=el("div",{class:"small muted"});
+  q.addEventListener("input",draw);draw();
+  if(hint)box.append(el("div",{class:"small",text:hint}));box.append(q,cnt,list);
+  if(document.activeElement?.type!=="search")setTimeout(()=>{if(S.pickQ)q.focus()},0);
+  return box;
+}
+function manualBox(){
+  const d=el("details",{},el("summary",{text:"Sumar una transferencia a mano (de una captura)"}));
+  const f=el("form",{class:"grid2",style:"margin-top:10px"},
+    el("label",{},"Fecha",el("input",{type:"date",name:"f",required:true})),el("label",{},"Hora (Argentina)",el("input",{type:"time",name:"h",step:"1"})),
+    el("label",{},"Monto bruto",el("input",{name:"m",inputmode:"decimal",required:true,placeholder:"44.073,00"})),el("label",{},"Nombre",el("input",{name:"n"})),
+    el("label",{},"Nota",el("input",{name:"o",placeholder:"Ej.: captura del operador"})),el("div",{style:"align-self:end"},el("button",{class:"b p",type:"submit",text:"Sumar"})));
+  f.addEventListener("submit",e=>{e.preventDefault();const fe=f.f.value,ho=f.h.value,mo=parseAmount(f.m.value);if(!fe||!mo)return;
+    const[y,m,dd]=fe.split("-");const dt=parseDateTime(dd+"/"+m+"/"+y,ho||null,ART_OFF);if(!dt)return;
+    const k="m:"+(++S.mSeq);S.mans.push({key:k,id:"",t:dt.t,hasTime:dt.hasTime,seq:1e9+S.mSeq,monto:Math.abs(mo),feeFile:null,nombre:f.n.value.trim(),cuit:"",src:"A mano"+(f.o.value.trim()?" · "+f.o.value.trim():""),manual:true});render()});
+  d.append(f,el("div",{class:"small muted",text:"Si después la misma aparece en el extracto, borrá la manual para no contarla dos veces."}));return d;
+}
+function updateAges(){const a=document.getElementById("ageLine");if(!a)return;const t=+a.dataset.t;
+  if(a.dataset.ht){const m=Math.max(0,Math.floor((Date.now()-t)/60000));a.textContent="Última transferencia cargada: "+dTxt(t)+" "+hTxt(t)+" (hace "+(m<60?m+" min":Math.floor(m/60)+" h "+(m%60)+" min")+"). Lo que entró después no está: si hace falta, volvé a bajar el extracto."}
+  else a.textContent="Última fecha cargada: "+dTxt(t)+" (sin hora). Revisá que estén las de último momento."}
+
+// Afuera de claude.ai (página propia) se descarga normal; adentro, solo con el permiso de descargas
+const canDl=()=>!!dl||!window.claude;
+/* ---------- copiar (funciona aunque no se pueda descargar) ---------- */
+const nAR=c=>(c<0?"-":"")+(Math.abs(c)/100).toFixed(2).replace(".",",");
+const tsv=aoa=>aoa.map(r=>r.map(v=>String(v??"").replace(/[\t\n\r]+/g," ")).join("\t")).join("\n");
+async function copyText(txt,btn){
+  let ok=false;try{await navigator.clipboard.writeText(txt);ok=true}catch(e){}
+  if(!ok){try{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.opacity="0";document.body.append(ta);ta.select();ok=document.execCommand("copy");ta.remove()}catch(e){}}
+  if(ok){const old=btn.textContent;btn.textContent="✓ Copiado: pegalo en Excel";setTimeout(()=>{btn.textContent=old},2500)}
+  else{const ta=el("textarea",{class:"small",style:"width:100%;height:160px",readonly:true});ta.value=txt;btn.closest("section").append(el("div",{class:"note w",text:"No pude copiar solo: seleccioná todo el texto de abajo (Ctrl+A / Cmd+A) y copialo."}),ta);ta.focus();ta.select()}
+}
+function copyClient(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Monto","ID de la operación"]];
+  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),r.id||""]);
+  aoa.push(["Total",R.n+" transferencias","","",nAR(R.bruto),""]);copyText(tsv(aoa),btn)}
+function copyInternal(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
+  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),nAR(r.com),nAR(r.bruto-r.com),r.id||"",r.src]);
+  aoa.push(["Total",R.n+" transf.","","",nAR(R.bruto),nAR(R.com),nAR(R.neto),"",""]);copyText(tsv(aoa),btn)}
+
+/* ---------- exportar ---------- */
+async function save(name,aoa,cols){
+  const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=cols.map(w=>({wch:w}));
+  const rg=XLSX.utils.decode_range(ws["!ref"]);
+  for(let r=rg.s.r;r<=rg.e.r;r++)for(let c=rg.s.c;c<=rg.e.c;c++){const cell=ws[XLSX.utils.encode_cell({r,c})];if(cell&&cell.t==="n")cell.z="#,##0.00"}
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Extracto");
+  const blob=new Blob([XLSX.write(wb,{type:"array",bookType:"xlsx"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  if(dl){try{await dl.save({filename:name,data:blob});return}catch(e){if(e?.code==="declined"||e?.code==="rate_limited")return}}
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
+}
+function fname(R,suf){const a=R.sel[0],b=R.sel[R.sel.length-1];return ((S.cliente||"Cliente")+" "+walletName()+" "+dTxt(a.t).replace(/\//g,"-")+" al "+dTxt(b.t).replace(/\//g,"-")+suf+".xlsx").replace(/[\\/:*?"<>|]/g,"")}
+function exportClient(R){
+  const aoa=[[(S.cliente||"Cliente")+" — transferencias recibidas"],["Montos en bruto, como los transfirió cada cliente. Fecha y hora de Argentina."],[],["Fecha","Hora","Nombre","CUIT","Monto","ID de la operación"]];
+  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.id||""]);
+  aoa.push([],["Total",R.n+" transferencias","","",R.bruto/100,""]);save(fname(R,""),aoa,[12,10,34,15,16,40]);
+}
+function exportInternal(R){
+  const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+(S.fee||"0")+"%"],["Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación")],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
+  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.com/100,(r.bruto-r.com)/100,r.id,r.src]);
+  aoa.push([],["Total",R.n+" transf.","","",R.bruto/100,R.com/100,R.neto/100,"",""]);save(fname(R," - INTERNO"),aoa,[12,10,34,15,16,12,16,40,30]);
+}
+
+/* ---------- arranque ---------- */
+render();tick();
+(async()=>{
+  const use=n=>(window.claude?.use?.(n)??Promise.resolve(null)).catch(()=>null);
+  [sample,dl]=await Promise.all([use("sample"),use("downloads")]);render();
+})();
+})();
+</script>
+
+</body></html>
