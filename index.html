@@ -356,7 +356,8 @@ async function readSheet(f){
 }
 
 /* ---------- PDF e imágenes: Claude lee 2 veces y se comparan ---------- */
-const isImg=f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(f.name);
+const IMG_EXT=/\.(png|jpe?g|jfif|pjpeg|webp|gif|heic|heif|bmp|tiff?|avif)$/i;
+const isImg=f=>/^image\//.test(f.type)||IMG_EXT.test(f.name);
 const isPdf=f=>f.type==="application/pdf"||/\.pdf$/i.test(f.name);
 async function pdfPages(f){
   if(!window.pdfjsLib)throw new Error("No se pudo cargar el lector de PDF.");
@@ -634,17 +635,44 @@ function tess(){ // se carga solo la primera vez que alguien sube una captura
     const [spa,eng]=await Promise.all([Tesseract.createWorker("spa"),Tesseract.createWorker("eng")]);return{spa,eng}})().catch(e=>{TESS=null;throw e});
   return TESS;
 }
+const loadOne=src=>new Promise((ok,ko)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>{s.remove();ko()};document.head.append(s)});
+async function loadJs(src){ // si el primer servidor falla, se reintenta y se prueba otro
+  for(const u of[src,src,src.replace("https://cdn.jsdelivr.net/npm/","https://unpkg.com/")]){try{await loadOne(u);return}catch(e){await new Promise(r=>setTimeout(r,800))}}
+  throw new Error("No se pudo cargar el lector de este formato de imagen. Revisá la conexión a internet y volvé a subirla.");
+}
+async function heicDecode(f){
+  if(!window.heic2any)await loadJs("https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js");
+  try{const out=await heic2any({blob:f,toType:"image/png"});return await createImageBitmap(Array.isArray(out)?out[0]:out)}catch(e){return null}
+}
+async function avifDecode(f){
+  try{const m=await import("https://cdn.jsdelivr.net/npm/@jsquash/avif@1.3.0/decode.js");const id=await m.default(await f.arrayBuffer());
+    const cv=document.createElement("canvas");cv.width=id.width;cv.height=id.height;cv.getContext("2d").putImageData(id,0,0);return cv}catch(e){return null}
+}
+async function tiffDecode(f){
+  if(!window.pako)await loadJs("https://cdn.jsdelivr.net/npm/pako@1.0.11/dist/pako_inflate.min.js");
+  if(!window.UTIF)await loadJs("https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js");
+  try{const buf=await f.arrayBuffer();const ifds=UTIF.decode(buf);const pg=ifds.find(x=>x.width&&x.height)||ifds[0];UTIF.decodeImage(buf,pg);const rgba=UTIF.toRGBA8(pg);
+    const cv=document.createElement("canvas");cv.width=pg.width;cv.height=pg.height;cv.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer,rgba.byteOffset,pg.width*pg.height*4),pg.width,pg.height),0,0);return cv}catch(e){return null}
+}
 async function decodeImg(f){
   if(!f.size)throw new Error("La imagen está vacía (0 bytes): se mandó mal. Pedila de nuevo.");
   const hd=new Uint8Array(await f.slice(0,16).arrayBuffer());const ftyp=String.fromCharCode(...hd.slice(4,12));
-  const heic=/ftyp(heic|heix|hevc|mif1|msf1|avif)/.test(ftyp)||/\.(heic|heif)$/i.test(f.name);
-  const errImg=()=>new Error(heic?"Es una foto HEIC (formato del iPhone) y este navegador no la abre. Mandala como JPG: en el iPhone, sacá una captura de pantalla común (salen en PNG) o compartila por WhatsApp, que la convierte; en la compu, abrila y exportala como JPG."
-    :"No pude abrir la imagen: está dañada o no es una imagen. Pedí la captura original (JPG o PNG) y subila de nuevo.");
-  let bmp;try{bmp=await createImageBitmap(f)}catch(e){bmp=await new Promise((ok,ko)=>{const u=URL.createObjectURL(f);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);ok(im)};im.onerror=()=>{URL.revokeObjectURL(u);ko(errImg())};im.src=u})}
-  if(!bmp.width||!bmp.height)throw errImg();
-  // capturas enormes (fotos de pantalla en alta, imágenes agrandadas): se achican a 1440 px de ancho, que alcanza para leer y es mucho más rápido
-  const k=Math.min(1,1440/bmp.width),W=Math.round(bmp.width*k),H=Math.round(bmp.height*k),cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});cx.drawImage(bmp,0,0,W,H);
-  return{W,H,px:cx.getImageData(0,0,W,H).data,cv};
+  const avif=/ftyp(avif|avis)/.test(ftyp)||/\.avif$/i.test(f.name);
+  const heic=!avif&&(/ftyp(heic|heix|hevc|heim|heis|mif1|msf1)/.test(ftyp)||/\.(heic|heif)$/i.test(f.name));
+  const tiff=(hd[0]===0x49&&hd[1]===0x49&&hd[2]===0x2A)||(hd[0]===0x4D&&hd[1]===0x4D&&hd[3]===0x2A)||/\.tiff?$/i.test(f.name);
+  // se dibuja en un lienzo (las enormes se achican a 1440 px de ancho, alcanza para leer y es más rápido); si sale toda de un color, el navegador no la decodificó bien
+  const draw=src=>{if(!src||!src.width||!src.height)return null;const k=Math.min(1,1440/src.width),W=Math.round(src.width*k),H=Math.round(src.height*k);
+    const cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});cx.drawImage(src,0,0,W,H);const px=cx.getImageData(0,0,W,H).data;
+    let mn=255,mx=0;for(let i=0;i<px.length;i+=4*97){const v=px[i]+px[i+1]+px[i+2];if(v<mn)mn=v;if(v>mx)mx=v}return mx-mn<6?null:{W,H,px,cv}};
+  const native=async()=>{let b=null;try{b=await createImageBitmap(f)}catch(e){}let r=draw(b);if(r)return r;
+    b=await new Promise(ok=>{const u=URL.createObjectURL(f);const im=new Image();im.onload=()=>{URL.revokeObjectURL(u);ok(im.naturalWidth?im:null)};im.onerror=()=>{URL.revokeObjectURL(u);ok(null)};im.src=u});return draw(b)};
+  let out=await native();
+  if(!out&&heic)out=draw(await heicDecode(f));   // fotos del iPhone: Chrome y Firefox no las abren solos
+  if(!out&&avif)out=draw(await avifDecode(f));   // AVIF en navegadores que no lo traen
+  if(!out&&tiff)out=draw(await tiffDecode(f));   // capturas guardadas como TIFF
+  if(!out&&!heic&&!avif&&!tiff&&/ftyp/.test(ftyp))out=draw(await heicDecode(f))||draw(await avifDecode(f)); // otros HEIF sin extensión
+  if(!out)throw new Error("No pude abrir la imagen: está dañada o no es una imagen"+(heic||avif?" (es un "+(avif?"AVIF":"HEIC")+" que no se pudo decodificar; si podés, abrila en el celular y mandá una captura de pantalla común)":"")+". Pedí la captura original y subila de nuevo.");
+  return out;
 }
 function rotImg(img,deg){const cv=document.createElement("canvas");const W=img.H,H=img.W;cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});
   cx.translate(W/2,H/2);cx.rotate(deg*Math.PI/180);cx.drawImage(img.cv,-img.W/2,-img.H/2);return{W,H,px:cx.getImageData(0,0,W,H).data,cv}}
@@ -717,7 +745,7 @@ function buildCapRows(box){
 }
 
 /* ---------- carga de archivos ---------- */
-const EXT_OK=/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|pdf|png|jpe?g|webp|gif|heic|heif|bmp)$/i;
+const EXT_OK=/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|pdf|png|jpe?g|jfif|pjpeg|webp|gif|heic|heif|bmp|tiff?|avif)$/i;
 function badType(f){ // formatos que no son extractos ni capturas: avisar qué subir
   const ext=(f.name.match(/\.([a-z0-9]{1,6})$/i)||[,""])[1].toLowerCase();
   if(/^(zip|rar|7z|gz|tar)$/.test(ext))return"Es un archivo comprimido (."+ext+"): descomprimilo y subí el extracto (Excel, CSV o PDF) o las capturas que tiene adentro.";
@@ -725,10 +753,16 @@ function badType(f){ // formatos que no son extractos ni capturas: avisar qué s
   if(/^(json|xml|html?)$/.test(ext))return"Este formato (."+ext+") no se lee acá. Bajá el extracto en Excel o CSV desde la billetera.";
   if(/^(mp4|mov|avi|mkv|webm|mp3|ogg|opus|m4a)$/.test(ext))return"Es un video o audio. Subí capturas de pantalla (JPG o PNG) de la lista de movimientos.";
   if(/^numbers$/.test(ext))return"Es un archivo de Numbers: exportalo a Excel (.xlsx) o CSV y subilo de nuevo.";
-  if(!EXT_OK.test(f.name))return"No reconozco este tipo de archivo"+(ext?" (."+ext+")":" (no tiene extensión)")+". Subí el extracto en Excel (.xlsx/.xls), CSV o PDF, o capturas en JPG/PNG.";
+  if(!EXT_OK.test(f.name))return"No reconozco este tipo de archivo"+(ext?" (."+ext+")":" (no tiene extensión)")+". Subí el extracto en Excel (.xlsx/.xls), CSV o PDF, o capturas (JPG, PNG, HEIC, WebP…).";
   return"";
 }
+async function sniffImg(f){ // por el contenido, no por el nombre: JPG, PNG, GIF, WebP, BMP, TIFF, HEIC/AVIF
+  const h=new Uint8Array(await f.slice(0,16).arrayBuffer());const t=String.fromCharCode(...h);
+  return (h[0]===0xFF&&h[1]===0xD8)||t.startsWith("\x89PNG")||t.startsWith("GIF8")||(t.startsWith("RIFF")&&t.slice(8,12)==="WEBP")||t.startsWith("BM")||
+    (h[0]===0x49&&h[1]===0x49&&h[2]===0x2A)||(h[0]===0x4D&&h[1]===0x4D&&h[3]===0x2A)||/ftyp(heic|heix|hevc|heim|heis|mif1|msf1|avif|avis)/.test(t.slice(4,12));
+}
 async function parseFile(f,walletHint,cuenta,box){
+  if(f.size&&!isImg(f)&&!/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|pdf)$/i.test(f.name)&&await sniffImg(f))return readCaptureFile(f,box||{}); // imagen con nombre raro o sin extensión
   const bt=badType(f);if(bt)throw new Error(bt);
   if(!f.size)throw new Error("El archivo está vacío (0 bytes): se bajó o se mandó mal. Volvé a bajarlo o pedilo de nuevo.");
   if(isPdf(f)){
@@ -894,7 +928,7 @@ function zeroWhy(f){const w=f.why||{};
 function badBox(f){const d=el("details",{class:"small"},el("summary",{text:"⚠ "+f.bad.length+" filas no se pudieron leer y NO se cuentan: tocá para verlas"}));
   const ul=el("ul",{});for(const b of f.bad.slice(0,50))ul.append(el("li",{text:"Fila "+b.fila+": "+b.motivo+" — "+b.txt}));if(f.bad.length>50)ul.append(el("li",{text:"… y "+(f.bad.length-50)+" más."}));
   d.append(ul,el("div",{class:"muted",text:"Si alguna es una transferencia de verdad, sumala a mano abajo («Sumar una transferencia a mano»)."}));return d}
-const isPdfName=n=>/\.pdf$/i.test(n),isImgName=n=>/\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(n);
+const isPdfName=n=>/\.pdf$/i.test(n),isImgName=n=>IMG_EXT.test(n);
 function render(){try{renderMain()}catch(e){showCrash(e)}}
 function resetRow(){return el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,ask:false});render()}else{S.ask=true;render()}}}),
     S.ask?el("span",{class:"small",text:"Tocá de nuevo para confirmar."}):null)}
@@ -923,7 +957,7 @@ function renderMain(){
   const s1=el("section",{class:"panel stack"},el("h2",{text:"1 · Extracto o capturas"}),
     el("div",{class:"row"},el("span",{class:"small",text:"¿Qué vas a subir?"}),modeB("extracto","Extracto (Excel, CSV o PDF)"),modeB("capturas","Capturas de la app")),
     cap?el("div",{class:"note i small",text:"Capturas: subí la lista de movimientos de la app, enteras y tal como salen del celular (no miniaturas ni recortes). Si son varias, que se superpongan un poco: se juntan sin repetir. Revisá la fecha de cada captura si dice «Hoy» o «Ayer»."}):null,
-    dropZone(cap?"Subí las capturas":"Subí el extracto",cap?"JPG o PNG. Podés subir varias juntas. Solo cuentan las transferencias entrantes.":"Excel, CSV o PDF bajado de la billetera o el banco. Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes.",cap?"image/*":".csv,.tsv,.txt,.xlsx,.xls,.pdf"));
+    dropZone(cap?"Subí las capturas":"Subí el extracto",cap?"Cualquier imagen: JPG, PNG, HEIC del iPhone, WebP, etc. Podés subir varias juntas. Solo cuentan las transferencias entrantes.":"Excel, CSV o PDF bajado de la billetera o el banco. Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes.",cap?"image/*,.heic,.heif,.tif,.tiff,.avif,.webp":".csv,.tsv,.txt,.xlsx,.xls,.pdf"));
   if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.capRes)fl.append(capBox(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl)}
   if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
   s1.append(manualBox());w.append(s1);
