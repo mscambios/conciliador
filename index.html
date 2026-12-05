@@ -189,7 +189,7 @@ function parseDateTime(dv,hv,offH,mdy){
 
 /* ---------- estado (vive solo en esta pestaña; no se guarda nada en ningún lado) ---------- */
 let sample=null,dl=null;
-const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0};
+const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:""};
 /* ---------- modo claro / oscuro ---------- */
 const TK="ms-conciliador-tema";
 function curTheme(){const t=document.documentElement.dataset.theme;return t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}
@@ -362,7 +362,7 @@ function pdfLines(items){ // items de una página → renglones ordenados de arr
   return lines.filter(l=>l.cells.length);
 }
 function pdfTable(pages){
-  let cols=null;const out=[];
+  let cols=null,pre=[];const out=[];
   const isHeader=l=>l.cells.length>=3&&l.cells.filter(c=>HDR_RE.test(norm(c.s))&&!/\d{2}[\/-]\d{2}/.test(c.s)).length>=3;
   const colOf=c=>{let best=-1,bo=-1;for(let i=0;i<cols.length;i++){const a=cols[i].x0,b=i+1<cols.length?cols[i+1].x0:1e9;const ov=Math.min(c.x1,b)-Math.max(c.x0,a);if(ov>bo){bo=ov;best=i}}
     if(bo<=0){let d=1e9;for(let i=0;i<cols.length;i++){const dd=Math.abs((c.x0+c.x1)/2-(cols[i].x0+cols[i].x1)/2);if(dd<d){d=dd;best=i}}}return best};
@@ -372,7 +372,7 @@ function pdfTable(pages){
   for(const pg of pages){
     const lines=pdfLines(pg);const hi=lines.findIndex(isHeader);
     if(!cols&&hi<0)continue;
-    if(!cols)cols=lines[hi].cells.map(c=>({...c}));
+    if(!cols){cols=lines[hi].cells.map(c=>({...c}));pre=lines.slice(0,hi).map(l=>l.cells.map(c=>c.s))}
     const fc=cols.findIndex(c=>/fecha|date/.test(norm(c.s)));
     // una fila cortada al final de la página sigue arriba de la siguiente (se nota porque la fecha quedó incompleta)
     let carry=rec&&fc>-1&&!FULLD.test(rec[fc]);let prev=null,prevRec=false,inHdr=false;
@@ -392,7 +392,7 @@ function pdfTable(pages){
     }
   }
   if(!cols||!out.length)return null;
-  return [cols.map(c=>c.s.replace(/\s+/g," ").trim()),...out];
+  const ret=[cols.map(c=>c.s.replace(/\s+/g," ").trim()),...out];ret.pre=pre;return ret;
 }
 
 function visionPrompt(wallet,extra,pass){
@@ -477,7 +477,7 @@ function readDT(t){ // fechas y horas dentro de un texto
 }
 function vote(vals,key){const c=new Map();for(const v of vals){if(v==null)continue;const k=key(v);const e=c.get(k)||{v,n:0};e.n++;c.set(k,e)}
   const arr=[...c.values()].sort((a,b)=>b.n-a.n);return{best:arr[0]?.v??null,n:arr[0]?.n||0,second:arr[1]?.n||0,total:vals.filter(v=>v!=null).length}}
-function headerDate(txt,today){const t=norm(txt);if(/^hoy\b/.test(t))return[today.d,today.m,today.y];if(/^ayer\b/.test(t)){const d=new Date(Date.UTC(today.y,today.m-1,today.d)-86400000);return[d.getUTCDate(),d.getUTCMonth()+1,d.getUTCFullYear()]}
+function headerDate(txt,today){const t=norm(txt);if(/^hoy\b/.test(t)){const a=[today.d,today.m,today.y];a.rel=0;return a}if(/^ayer\b/.test(t)){const d=new Date(Date.UTC(today.y,today.m-1,today.d)-86400000);const a=[d.getUTCDate(),d.getUTCMonth()+1,d.getUTCFullYear()];a.rel=-1;return a}
   const m=t.match(/(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?: de (\d{4}))?/);
   if(m){const mo=m[2]==="setiembre"?9:MESES.indexOf(m[2])+1;return[+m[1],mo,m[3]?+m[3]:null]}return null}
 async function readCapture(img,ocrFn,today,onStep){
@@ -553,8 +553,8 @@ async function readCapture(img,ocrFn,today,onStep){
       if(dReads.length>=3)break}
     const vd=vote(dReads,d=>d.slice(0,2).join("/")+"/"+(d[2]||"")),vh=vote(hReads,h=>h.join(":"));
     // fecha: la de la fila o la del encabezado de arriba
-    let d=vd.best;const hdr=headers.filter(h=>h.y<c).pop();if(!d&&hdr)d=hdr.d;
-    let y=d&&d[2];if(d&&!y){y=today.y;if(d[1]>today.m||(d[1]===today.m&&d[0]>today.d))y--}
+    let d=vd.best;const hdr=headers.filter(h=>h.y<c).pop();let rel=null;if(!d&&hdr){d=hdr.d;rel=hdr.d.rel??null}
+    let y=d&&d[2],yInf=false;if(d&&!y){yInf=true;y=today.y;if(d[1]>today.m||(d[1]===today.m&&d[0]>today.d))y--}
     // 4) sentido: color, signo y texto
     const col=inkColor(img,{x0:e.x0,y0:e.y0,x1:e.x1,y1:e.y1});const txt=norm(tls.map(l=>l.text).join(" "));
     const plus=sg==="+",minus=sg==="-"||(!!col?.red&&sg!=="+"),tIn=CAP_IN.test(txt),tOut=CAP_OUT.test(txt),green=!!col?.green;
@@ -574,7 +574,9 @@ async function readCapture(img,ocrFn,today,onStep){
     const dCands=[...new Map(dReads.map(x=>[x.join("/"),x])).values()].map(x=>{let yy=x[2];if(!yy){yy=today.y;if(x[1]>today.m||(x[1]===today.m&&x[0]>today.d))yy--}return[x[0],x[1],yy]});
     if(dir==="?"&&!d&&!tls.some(l=>CAP_IN.test(norm(l.text))))continue; // íconos, filtros o títulos sueltos: no es un movimiento
     if(va.best===0||(va.best==null&&!tls.some(l=>/[a-záéíóúñ]{3,}/i.test(l.text))))continue; // barra de navegación, íconos o basura
-    res.push({dCands,fromRow:!!vd.best,amtVals:va,band,amtBox:ab,cents:va.best,votes:va.n+"/"+va.total,dir,excl,green,sign:sg,nombre,title,sub,
+    const ctx=(title+" "+sub+" "+tls.slice(2).map(l=>l.text).join(" "));const cuitM=ctx.replace(/(\d)[-.](?=\d)/g,"$1").match(/\b(20|23|24|27|30|33|34)\d{9}\b/);
+    const own=/de una cuenta tuya|entre (tus|mis) cuentas|cuenta propia|transferencia propia|desde (tu|otra) cuenta tuya|de tu cuenta/.test(txt);
+    res.push({rel,yInf,hh,cuit:cuitM?cuitM[0]:"",own,dCands,fromRow:!!vd.best,amtVals:va,band,amtBox:ab,cents:va.best,votes:va.n+"/"+va.total,dir,excl,green,sign:sg,nombre,title,sub,
       fecha:d?[d[0],d[1],y]:null,hora:vh.best,horaVotes:vh.n,motivos,cut});
   }
   // fila cortada abajo: la última no tiene hora y las demás sí
@@ -612,30 +614,56 @@ function toCanvas({W,H,px}){const cv=document.createElement("canvas");cv.width=W
 function thumb(cv,b){const x0=Math.round(cv.width*0.12),sw=cv.width-x0,w=Math.min(sw,520),k=w/sw,h=Math.max(1,Math.round((b.y1-b.y0)*k));const t=document.createElement("canvas");t.width=w;t.height=h;
   t.getContext("2d").drawImage(cv,x0,Math.max(0,b.y0),sw,b.y1-b.y0,0,0,w,h);return t.toDataURL("image/jpeg",0.85)}
 function artToday(){const d=new Date(Date.now()+ART_OFF*3600000);return{d:d.getUTCDate(),m:d.getUTCMonth()+1,y:d.getUTCFullYear()}}
+function artDayOf(ms){const d=new Date(ms+ART_OFF*3600000);return{d:d.getUTCDate(),m:d.getUTCMonth()+1,y:d.getUTCFullYear()}}
+const isoOf=x=>x.y+"-"+String(x.m).padStart(2,"0")+"-"+String(x.d).padStart(2,"0");
+const fmtD=x=>String(x.d).padStart(2,"0")+"/"+String(x.m).padStart(2,"0")+"/"+x.y;
 async function readCaptureFile(f,box){
   const step=t=>{box.step=t;const e=document.getElementById("step-"+box.uid);if(e)e.textContent=t};
   step("abriendo la imagen…");const img=await decodeImg(f);
+  if(img.W<360)throw new Error("Esta imagen es una miniatura ("+img.W+" × "+img.H+" px): así no se puede leer con seguridad y no la voy a adivinar. Pedí la captura original, tal como sale del celular (en WhatsApp: abrila y reenviala, o mandala como documento), y subila de nuevo.");
   step("cargando el lector (la primera vez tarda unos segundos)…");const T=await tess();
+  // fecha de la captura: la del archivo si es reciente (sacada del celular); si no, hoy. Se puede corregir en pantalla.
+  const now=Date.now(),lm=f.lastModified||0;const capDate=lm&&lm<=now+60000&&now-lm<45*86400000?artDayOf(lm):artToday();
   let calls=0;
   const ocrFn=async(im,{psm,wl})=>{calls++;const w=wl&&!/[a-z]/i.test(wl)?T.eng:T.spa;
     await w.setParameters({tessedit_pageseg_mode:String(psm),tessedit_char_whitelist:wl||"",preserve_interword_spaces:"1"});
     const{data}=await w.recognize(toCanvas(im));const bx=b=>({x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1});
     return{text:data.text,words:(data.words||[]).map(x=>({text:x.text,conf:x.confidence,...bx(x.bbox)})),lines:(data.lines||[]).map(l=>({text:l.text,...bx(l.bbox),words:l.words.map(x=>({text:x.text,conf:x.confidence,...bx(x.bbox)}))}))}};
-  const res=await readCapture(img,ocrFn,artToday(),t=>step(t+"…"));
-  const rows=[],dudas=[],revision=[];let skipped=0,cortadas=0;const occ={};
+  const res=await readCapture(img,ocrFn,capDate,t=>step(t+"…"));
+  for(const r of res)r.pic=thumb(img.cv,r.band);
+  // calidad: letras muy chicas (imagen achicada o miniatura) → no se suma nada sin confirmar
+  const hs=res.map(r=>r.hh).sort((a,b)=>a-b),hMed=hs.length?hs[hs.length>>1]:0;
+  const dud=res.filter(r=>!r.excl&&r.dir!=="sale"&&!r.cut&&r.motivos.length).length,cand=res.filter(r=>!r.excl&&r.dir!=="sale"&&!r.cut).length;
+  const calidad=!res.length?"No encontré movimientos en esta captura. Revisá que sea la lista de movimientos de la app, entera y sin recortar."
+    :(hMed<11||img.W<360)?"Esta captura es muy chica o está borrosa (parece una miniatura o una imagen achicada): no la puedo leer con seguridad. Pedí la captura original, tal como sale del celular, y subila de nuevo. Lo que se leyó queda abajo para revisar, pero no se suma hasta que lo confirmes fila por fila."
+    :(cand>=3&&dud/cand>0.4)?"Muchas filas de esta captura salieron dudosas: revisalas una por una contra el recorte antes de liquidar, o pedí una captura más nítida.":"";
+  Object.assign(box,{capRes:res,capDate,capDefault:capDate,capFrom:lm&&now-lm<45*86400000?"archivo":"hoy",calidad,mala:/chica o est/.test(calidad),calls,fname:f.name});
+  return buildCapRows(box);
+}
+function capFecha(r,cd){ // fecha de la fila según la fecha de la captura (para «Hoy», «Ayer» y fechas sin año)
+  if(!r.fecha)return null;
+  if(r.rel!=null){const d=new Date(Date.UTC(cd.y,cd.m-1,cd.d)+r.rel*86400000);return[d.getUTCDate(),d.getUTCMonth()+1,d.getUTCFullYear()]}
+  if(r.yInf){let y=cd.y;if(r.fecha[1]>cd.m||(r.fecha[1]===cd.m&&r.fecha[0]>cd.d))y--;return[r.fecha[0],r.fecha[1],y]}
+  return r.fecha;
+}
+function buildCapRows(box){
+  const res=box.capRes,cd=box.capDate;const rows=[],dudas=[],revision=[];let skipped=0,cortadas=0;const occ={};
+  box.capRel=res.some(r=>r.rel!=null&&!r.excl&&r.dir!=="sale");box.capRelTxt=[...new Set(res.filter(r=>r.rel!=null).map(r=>r.rel===0?"«Hoy»":"«Ayer»"))].join(" y ");
+  box.capYInf=res.some(r=>r.yInf&&!r.excl&&r.dir!=="sale");
+  const prev=new Map((box.dudas||[]).filter(d=>d.row).map(d=>[d.row.key,d]));
   res.forEach((r,i)=>{
-    const pic=thumb(img.cv,r.band);const fe=r.fecha?String(r.fecha[0]).padStart(2,"0")+"/"+String(r.fecha[1]).padStart(2,"0")+"/"+r.fecha[2]:"";
+    const F=capFecha(r,cd);const fe=F?String(F[0]).padStart(2,"0")+"/"+String(F[1]).padStart(2,"0")+"/"+F[2]:"";
     const ho=r.hora?String(r.hora[0]).padStart(2,"0")+":"+String(r.hora[1]).padStart(2,"0"):null;
     const dt=fe?parseDateTime(fe,ho,ART_OFF):null;
-    const est=r.excl?"no es transferencia":r.dir==="sale"?"sale (no cuenta)":r.cut?"cortada: subí la captura que sigue":!dt||r.cents==null?"no se pudo leer":r.motivos.length?"para revisar":"sumada";
-    revision.push({pic,fe,ho,nombre:r.nombre,cents:r.cents,dir:r.dir,est,motivos:r.motivos});
+    const est=r.excl?"no es transferencia":r.dir==="sale"?"sale (no cuenta)":r.cut?"cortada: subí la captura que sigue":!dt||r.cents==null?"no se pudo leer":(r.motivos.length||box.mala)?"para revisar":"sumada";
+    const rv={pic:r.pic,fe,ho,nombre:r.nombre,cents:r.cents,dir:r.dir,est,motivos:r.motivos,rel:r.rel,cuit:r.cuit,own:r.own};revision.push(rv);
     if(r.excl||r.dir==="sale"){skipped++;return}
     if(r.cut){cortadas++;return}
-    if(!dt||r.cents==null){dudas.push({de:"no se pudo leer la fecha o el monto: sumala a mano",row:null,pic});return}
+    if(!dt||r.cents==null){dudas.push({de:"no se pudo leer la fecha o el monto: sumala a mano",row:null,pic:r.pic});return}
     const base=fe+"|"+(ho||"")+"|"+r.cents+"|"+norm(r.nombre).replace(/[^a-z]/g,"").slice(0,8);occ[base]=(occ[base]||0)+1;
-    const row={key:"c:"+base+"#"+occ[base],id:"",t:dt.t,hasTime:dt.hasTime,seq:res.length-i,monto:Math.abs(r.cents),feeFile:null,nombre:r.nombre,cuit:"",src:f.name+" (captura)",visual:true};
-    if(r.motivos.length)dudas.push({de:r.motivos.join(", "),row,pic});else rows.push(row)});
-  return{rows,skipped,dudas,revision,cortadas,kind:"Captura leída en tu navegador ("+calls+" lecturas)",dudasTitle:"Filas de la captura para revisar ("+dudas.length+"). Mirá el recorte y confirmá:"};
+    const row={key:"c:"+base+"#"+occ[base],id:"",t:dt.t,hasTime:dt.hasTime,seq:res.length-i,monto:Math.abs(r.cents),feeFile:null,nombre:r.nombre,cuit:r.cuit||"",own:!!r.own,src:box.fname+" (captura)",visual:true,rv};
+    if(r.motivos.length||box.mala){const o=prev.get(row.key);dudas.push({de:box.mala?"captura chica o borrosa: confirmá mirando el recorte"+(r.motivos.length?" ("+r.motivos.join(", ")+")":""):r.motivos.join(", "),row,pic:r.pic,ok:o?.ok,no:o?.no})}else rows.push(row)});
+  return{rows,skipped,dudas,revision,cortadas,kind:"Captura leída en tu navegador ("+box.calls+" lecturas)",dudasTitle:"Filas de la captura para revisar ("+dudas.length+"). Mirá el recorte y confirmá:"};
 }
 
 /* ---------- carga de archivos ---------- */
@@ -643,7 +671,7 @@ async function parseFile(f,walletHint,cuenta,box){
   if(isPdf(f)){
     let tab=null;try{const{pages}=await pdfPages(f);tab=pdfTable(pages)}catch(e){}
     if(tab){const det=detect(tab);let map=autoMap(tab,det)||await mapWithClaude(tab,det);
-      if(map){const r=parseGeneric(tab,det,map,f.name);if(r.rows.length){r.kind="PDF leído por columnas";r.map=map;return r}}}
+      if(map){const r=parseGeneric(tab,det,map,f.name);if(r.rows.length){r.kind="PDF leído por columnas";r.map=map;r.titular=detectTitular(tab.pre||[],tab.slice(1),map);return r}}}
     return readVisual(f,walletHint||"billetera");
   }
   if(isImg(f)){try{return await readCaptureFile(f,box||{})}catch(e){if(sample)return readVisual(f,walletHint||"billetera");throw e}}
@@ -653,9 +681,10 @@ async function parseFile(f,walletHint,cuenta,box){
   let map=(cuenta?.mapeo&&sameHeader(cuenta.mapeo.header,det.h))?cuenta.mapeo:autoMap(rows,det);
   if(!map)map=await mapWithClaude(rows,det);
   if(!map)throw new Error("No pude identificar las columnas de fecha y monto en este archivo. Revisá que la primera fila tenga los títulos.");
-  const r=parseGeneric(rows,det,map,f.name);r.map=map;return r;
+  const r=parseGeneric(rows,det,map,f.name);r.map=map;r.titular=detectTitular(rows.slice(0,Math.max(0,det.hi)),rows.slice(det.hi+1),map);return r;
 }
 async function loadFiles(list){
+  if(list.some(isImg))S.modo="capturas";
   for(const f of list){
     const box={uid:++S.mSeq,name:f.name,status:"leyendo",rows:[],skipped:0,kind:"",dudas:[]};S.files.push(box);render();
     try{
@@ -668,6 +697,34 @@ async function loadFiles(list){
 }
 const walletName=()=>S.billetera==="otra"?(S.otra||"Otra"):WNAME[S.billetera];
 
+/* ---------- titular de la cuenta: sus propias transferencias no se cuentan ---------- */
+const CUIT_RE=/\b(20|23|24|27|30|33|34)\d{9}\b/g;
+const cuitsIn=t=>(String(t||"").replace(/(\d)[-. ](?=\d)/g,"$1").match(CUIT_RE)||[]);
+const fmtCuit=c=>c&&c.length===11?c.slice(0,2)+"-"+c.slice(2,10)+"-"+c.slice(10):c;
+const NSTOP=new Set(["del","los","las","de","la","srl","sas","s.a","sa","y","e"]);
+const ntoks=t=>norm(t).split(/[^a-zñ]+/).filter(x=>x.length>=3&&!NSTOP.has(x));
+function detectTitular(pre,data){
+  const cells=data.map(r=>(r||[]).map(x=>String(x??"").replace(/\D/g,"")).join(" "));
+  let best=null;
+  for(const line of pre){const txt=line.join(" ");for(const c of new Set(cuitsIn(txt))){const n=cells.filter(x=>x.includes(c)).length;if(n&&(!best||n>best.n)){
+    const nm=line.filter(x=>/^[A-Za-zÁÉÍÓÚÑáéíóúñ .,']+$/.test(x)&&ntoks(x).length>=2&&!/cuit|cuil|cdi|cbu|cvu|titular|nombre|cuenta|domicilio|sucursal|banco|tipo/i.test(x)).join(" ");
+    best={cuit:c,nombre:nm.trim(),n,src:"encabezado del extracto"}}}}
+  if(best)return best;
+  return null;
+}
+function titInfo(){
+  const typed=(S.titular||"").trim();
+  if(typed){const c=cuitsIn(typed)[0]||(typed.replace(/\D/g,"").length===11?typed.replace(/\D/g,""):"");return{cuit:c,nombre:typed.replace(/[\d\-.]/g," ").replace(/\s+/g," ").trim(),src:"escrito a mano"}}
+  const f=S.files.find(f=>f.status==="ok"&&f.titular);return f?{...f.titular,src:f.titular.src+" ("+f.name+")"}:null;
+}
+function isOwn(r,ti){
+  if(r.own)return true;if(!ti)return false;
+  if(ti.cuit&&cuitsIn((r.cuit||"")+" "+(r.nombre||"")).includes(ti.cuit))return true;
+  const T=ntoks(ti.nombre||"");if(T.length<2)return false;const R=ntoks(r.nombre||"");if(R.length<2)return false;
+  const m=R.filter(x=>T.some(t=>t===x||(x.length>=4&&t.startsWith(x))||(t.length>=4&&x.startsWith(t)))).length;
+  return m>=Math.min(3,T.length)&&m>=R.length-1;
+}
+let OWN=[];
 /* ---------- cálculo ---------- */
 // Orden cronológico: fecha y hora; dentro de un mismo momento (o un mismo día sin hora), el orden del archivo.
 const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
@@ -678,6 +735,7 @@ function allRows(){
   {const pool=new Map();for(const r of map.values())if(!r.visual){const k=dTxt(r.t)+"|"+r.monto;(pool.get(k)||pool.set(k,[]).get(k)).push(r)}
     for(const [k,r] of [...map.entries()]){if(!r.visual)continue;const arr=pool.get(dTxt(r.t)+"|"+r.monto);if(!arr||!arr.length)continue;
       const i=arr.findIndex(x=>!(x.hasTime&&r.hasTime)||Math.abs(x.t-r.t)<=120000);if(i>-1){arr.splice(i,1);map.delete(k)}}}
+  {const ti=titInfo();OWN=[];for(const [k,r] of [...map.entries()])if(isOwn(r,ti)){OWN.push(r);map.delete(k)}}
   for(const m of S.mans)map.set(m.key,m);
   // Filas sin hora: dentro de un mismo día, el orden lo da el archivo que más filas trae de ese día; las que solo están en otros van después.
   const byDay=new Map();for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(r.hasTime)continue;const d=dTxt(r.t);if(!byDay.has(d))byDay.set(d,[]);const lst=byDay.get(d);let e=lst.find(x=>x.f===f);if(!e)lst.push(e={f,rows:[]});e.rows.push(r)}}
@@ -716,8 +774,8 @@ function compute(){
 }
 
 /* ---------- pantalla ---------- */
-function dropZone(text,sub){
-  const d=el("label",{class:"drop"},el("input",{type:"file",multiple:true,accept:".csv,.tsv,.txt,.xlsx,.xls,.pdf,image/*",onchange:e=>{loadFiles([...e.target.files]);e.target.value=""}}),
+function dropZone(text,sub,acc){
+  const d=el("label",{class:"drop"},el("input",{type:"file",multiple:true,accept:acc||".csv,.tsv,.txt,.xlsx,.xls,.pdf,image/*",onchange:e=>{loadFiles([...e.target.files]);e.target.value=""}}),
     el("div",{},el("b",{text:text})),el("div",{class:"small",text:sub}));
   for(const ev of["dragover","dragenter"])d.addEventListener(ev,e=>{e.preventDefault();d.classList.add("on")});
   for(const ev of["dragleave","drop"])d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove("on")});
@@ -727,7 +785,7 @@ function dropZone(text,sub){
 function fileLine(f){
   const st=f.status==="ok"?el("span",{class:"pill o",text:"leído"}):f.status==="error"?el("span",{class:"pill x",text:"error"}):el("span",{class:"pill w"},el("span",{class:"spin"})," leyendo");
   return el("div",{},st,el("span",{text:f.name}),
-    f.status==="ok"?el("span",{class:"muted small",text:f.kind+" · "+f.rows.length+" entrantes"+(f.skipped?" · "+f.skipped+" descartadas (salientes o no acreditadas)":"")+(f.na!=null?" · lectura A "+f.na+" filas, B "+f.nb:"")+(f.ileg?" · "+f.ileg+" ilegibles":"")+(f.cortadas?" · "+f.cortadas+" fila cortada en el borde (no se cuenta: subí también la captura que sigue, que se superponga un poco)":"")}):null,
+    f.status==="ok"?el("span",{class:"muted small",text:f.kind+" · "+(()=>{const ti=titInfo(),o=f.rows.filter(r=>isOwn(r,ti)).length;return (f.rows.length-o)+" entrantes"+(o?" · "+o+" del propio titular (no cuentan)":"")})()+(f.skipped?" · "+f.skipped+" descartadas (salientes o no acreditadas)":"")+(f.na!=null?" · lectura A "+f.na+" filas, B "+f.nb:"")+(f.ileg?" · "+f.ileg+" ilegibles":"")+(f.cortadas?" · "+f.cortadas+" fila cortada en el borde (no se cuenta: subí también la captura que sigue, que se superponga un poco)":"")}):null,
     f.status==="leyendo"&&isImgName(f.name)?el("span",{class:"muted small",id:"step-"+f.uid,text:f.step||"leyendo la captura…"}):null,
     f.status==="leyendo"&&isPdfName(f.name)?el("span",{class:"muted small",text:"leyendo el PDF…"}):null,
     f.status==="error"?el("span",{class:"small",style:"color:var(--bad)",text:f.err}):null,
@@ -743,18 +801,24 @@ function render(){
       el("label",{},"Cliente (para el nombre del archivo)",el("input",{value:S.cliente,placeholder:"Ej.: Gélica",onchange:e=>{S.cliente=e.target.value.trim()}})),
       el("label",{},"Billetera",ws),
       S.billetera==="otra"?el("label",{},"Nombre de la billetera",el("input",{value:S.otra,onchange:e=>{S.otra=e.target.value.trim();render()}})):null,
-      el("label",{},"Comisión de la billetera % (interno)",el("input",{value:S.fee,inputmode:"decimal",placeholder:"Ej.: 0,4",onchange:e=>{S.fee=e.target.value;render()}}))),
+      el("label",{},"Comisión de la billetera % (interno)",el("input",{value:S.fee,inputmode:"decimal",placeholder:"Ej.: 0,4",onchange:e=>{S.fee=e.target.value;render()}})),
+      el("label",{},"Titular de la cuenta (nombre o CUIT)",el("input",{value:S.titular,placeholder:"Se completa solo si el extracto lo trae",onchange:e=>{S.titular=e.target.value;render()}}))),
+    titNote(),
     WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null));
   // 1 · extracto
   const last=R.rows.length?R.rows[R.rows.length-1]:null;
-  const s1=el("section",{class:"panel stack"},el("h2",{text:"1 · Extracto"}),
-    dropZone("Subí el extracto o las capturas","CSV, Excel, PDF o capturas de la lista de movimientos de la app (JPG, PNG). Podés subir varios: se juntan sin repetir (si son varias capturas, que se superpongan un poco). Solo cuentan las transferencias entrantes."));
-  if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl)}
+  const cap=S.modo==="capturas";
+  const modeB=(v,t)=>el("button",{type:"button",class:"b"+(S.modo===v?" p":""),"aria-pressed":S.modo===v?"true":"false",text:t,onclick:()=>{S.modo=v;render()}});
+  const s1=el("section",{class:"panel stack"},el("h2",{text:"1 · Extracto o capturas"}),
+    el("div",{class:"row"},el("span",{class:"small",text:"¿Qué vas a subir?"}),modeB("extracto","Extracto (Excel, CSV o PDF)"),modeB("capturas","Capturas de la app")),
+    cap?el("div",{class:"note i small",text:"Capturas: subí la lista de movimientos de la app, enteras y tal como salen del celular (no miniaturas ni recortes). Si son varias, que se superpongan un poco: se juntan sin repetir. Revisá la fecha de cada captura si dice «Hoy» o «Ayer»."}):null,
+    dropZone(cap?"Subí las capturas":"Subí el extracto",cap?"JPG o PNG. Podés subir varias juntas. Solo cuentan las transferencias entrantes.":"Excel, CSV o PDF bajado de la billetera o el banco. Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes.",cap?"image/*":".csv,.tsv,.txt,.xlsx,.xls,.pdf"));
+  if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.capRes)fl.append(capBox(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl)}
   if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
   s1.append(manualBox());w.append(s1);
   // 2 · última de la liquidación anterior
   const s2=el("section",{class:"panel stack"},el("h2",{text:"2 · Última transferencia de la liquidación anterior"}));
-  if(!R.rows.length)s2.append(el("div",{class:"small muted",text:"Primero subí el extracto."}));
+  if(!R.rows.length)s2.append(el("div",{class:OWN.length?"note w":"small muted",text:OWN.length?"Todo lo que entró en lo cargado es del propio titular ("+OWN.length+" transferencias, "+money(OWN.reduce((a,r)=>a+r.monto,0))+"): no hay transferencias de clientes para liquidar.":"Primero subí el extracto."}));
   else{
     s2.append(el("div",{class:"small",text:"Buscá la última transferencia que entró en la liquidación anterior. Esa NO se cuenta; se cuenta todo lo que entró después."}));
     if(S.cut&&!S.first&&R.cut)s2.append(el("div",{class:"note o"},el("b",{text:"Elegida: "}),txLine(R.cut)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.cut=null;S.picker="cut";render()}})));
@@ -765,7 +829,7 @@ function render(){
   w.append(s2);
   // 3 · liquidación
   const s3=el("section",{class:"panel stack"},el("h2",{text:"3 · Liquidación"}));
-  if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?"Elegí arriba la última transferencia de la liquidación anterior.":"Subí un extracto para ver la liquidación."}));w.append(s3);window.scrollTo(0,keepScroll);return}
+  if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?"Elegí arriba la última transferencia de la liquidación anterior.":OWN.length?"No hay nada para liquidar: todo lo que entró es del propio titular.":"Subí un extracto para ver la liquidación."}));w.append(s3);window.scrollTo(0,keepScroll);return}
   s3.append(el("div",{class:"row"},el("label",{},"Hasta",el("select",{onchange:e=>{S.hasta={mode:e.target.value};if(e.target.value==="key")S.picker="end";render()}},
       ...[["all","Todo lo cargado (hasta ahora)"],["time","Una fecha y hora"],["key","Una transferencia (incluida)"]].map(([v,t])=>el("option",{value:v,selected:S.hasta.mode===v,text:t})))),
     S.hasta.mode==="time"?el("label",{},"Fecha y hora (Argentina)",el("input",{type:"datetime-local",step:"1",value:S.hasta.tTxt||"",onchange:e=>{const v=e.target.value,m=v.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);S.hasta={mode:"time",tTxt:v,t:m?wallToEpoch(+m[1],+m[2],+m[3],+m[4],+m[5],+(m[6]||0),ART_OFF):null};render()}})):null,
@@ -775,7 +839,10 @@ function render(){
   s3.append(el("div",{class:"kpis"},kpi("Entró (bruto)",money(R.bruto),"main"),kpi("Transferencias",String(R.n)),kpi("Comisión billetera",money(R.com),"int"),kpi("Neto en la cuenta",money(R.neto),"int")));
   if(R.sel.length){const a=R.sel[0],b=R.sel[R.sel.length-1];s3.append(el("div",{class:"small muted",text:"Desde "+dTxt(a.t)+(a.hasTime?" "+hTxt(a.t):"")+" hasta "+dTxt(b.t)+(b.hasTime?" "+hTxt(b.t):"")+" (hora Argentina)."}))}
   const nd=S.files.flatMap(f=>f.dudas||[]).filter(d=>!d.ok&&!d.no).length;
-  if(nd)s3.append(el("div",{class:"note w",text:nd+" filas de capturas no coincidieron entre las dos lecturas y no se cuentan hasta que las revises (arriba, en el extracto)."}));
+  if(nd)s3.append(el("div",{class:"note w",text:nd+" filas de capturas están para revisar y no se cuentan hasta que las confirmes (arriba, en el punto 1)."}));
+  if(S.files.some(f=>f.mala))s3.append(el("div",{class:"note x",text:"⚠ Hay capturas muy chicas o borrosas que no se pueden leer con seguridad. Pedí las originales antes de liquidar."}));
+  if(OWN.length){const tot=OWN.reduce((a,r)=>a+r.monto,0);s3.append(el("details",{},el("summary",{text:"No se cuentan "+OWN.length+" transferencias del propio titular ("+money(tot)+")"}),
+    el("div",{class:"tw",style:"max-height:240px"},el("table",{},el("tbody",{},...OWN.slice().sort(cmp).map(r=>el("tr",{},el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):""}),el("td",{text:r.nombre||"—"}),el("td",{class:"n",text:money(r.monto)}),el("td",{class:"m",text:r.src}))))))))}
   if(S.files.some(f=>f.status==="leyendo"))s3.append(el("div",{class:"note w",text:"Todavía se están leyendo archivos: esperá a que terminen."}));
   s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
     el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
@@ -809,11 +876,25 @@ function dudasBox(f){
 function revBox(f){
   const d=el("details",{open:!!f.revOpen,ontoggle:e=>{f.revOpen=e.target.open}},el("summary",{text:"Ver lo que se leyó de "+f.name+" ("+f.revision.length+" movimientos, con su recorte)"}));
   const tb=el("tbody");
-  for(const r of f.revision)tb.append(el("tr",{class:r.est==="sumada"?"":"muted"},el("td",{},el("img",{class:"capimg",src:r.pic,alt:"recorte"})),el("td",{text:r.fe||"—"}),el("td",{class:"m",text:r.ho||""}),el("td",{text:r.nombre||"—"}),
-    el("td",{class:"n",text:r.cents!=null?(r.dir==="sale"?"−":"")+money(r.cents):"—"}),el("td",{},el("span",{class:"pill "+(r.est==="sumada"?"o":r.est==="para revisar"||r.est.startsWith("cortada")||r.est==="no se pudo leer"?"w":""),text:r.est}))));
+  const ti=titInfo();
+  for(const r0 of f.revision){const r=(r0.est==="sumada"||r0.est==="para revisar")&&isOwn({nombre:r0.nombre,cuit:r0.cuit,own:r0.own},ti)?{...r0,est:"del titular (no cuenta)"}:r0;tb.append(el("tr",{class:r.est==="sumada"?"":"muted"},el("td",{},el("img",{class:"capimg",src:r.pic,alt:"recorte"})),el("td",{text:r.fe||"—"}),el("td",{class:"m",text:r.ho||""}),el("td",{text:r.nombre||"—"}),
+    el("td",{class:"n",text:r.cents!=null?(r.dir==="sale"?"−":"")+money(r.cents):"—"}),el("td",{},el("span",{class:"pill "+(r.est==="sumada"?"o":r.est==="para revisar"||r.est.startsWith("cortada")||r.est==="no se pudo leer"?"w":""),text:r.est}))))}
   d.append(el("div",{class:"small muted",style:"margin:8px 0",text:"Compará cada recorte con lo leído. Solo se suman las entrantes; las salientes, rendimientos y reservas no cuentan."}),
     el("div",{class:"tw",style:"max-height:420px"},el("table",{},el("thead",{},el("tr",{},...["Recorte","Fecha","Hora","Nombre"].map(x=>el("th",{text:x})),el("th",{class:"n",text:"Monto"}),el("th",{text:"Estado"}))),tb)));
   return d;
+}
+function titNote(){const ti=titInfo();
+  if(!ti)return el("div",{class:"small muted",text:"Las transferencias del propio titular (de otra cuenta suya, «de una cuenta tuya») no se cuentan. Si el extracto no trae el titular, escribilo arriba."});
+  return el("div",{class:"note i small"},el("b",{text:"Titular: "}),(ti.nombre||"")+(ti.cuit?" · CUIT "+fmtCuit(ti.cuit):"")+" — "+ti.src+". Sus propias transferencias no se cuentan."+(S.titular?"":" Si no es el titular, escribí el correcto arriba."));}
+function capBox(f){
+  const box=el("div",{class:"panel stack",style:"background:var(--bg)"});
+  if(f.calidad)box.append(el("div",{class:"note "+(f.mala||!f.capRes.length?"x":"w"),text:"⚠ "+f.calidad}));
+  const inp=el("input",{type:"date",value:isoOf(f.capDate),onchange:e=>{const m=e.target.value.match(/(\d{4})-(\d{2})-(\d{2})/);if(!m)return;f.capDate={y:+m[1],m:+m[2],d:+m[3]};Object.assign(f,buildCapRows(f));render()}});
+  box.append(el("div",{class:"row"},el("label",{style:"flex-direction:row;align-items:center;gap:8px"},"¿De qué día es esta captura?",inp),
+    el("span",{class:"small muted",text:f.capDate.d===f.capDefault.d&&f.capDate.m===f.capDefault.m&&f.capDate.y===f.capDefault.y?(f.capFrom==="archivo"?"(tomada de la fecha del archivo)":"(se tomó la de hoy)"):"(corregida a mano)"})));
+  if(f.capRel)box.append(el("div",{class:"note w small",text:"⚠ Esta captura dice "+f.capRelTxt+": esas filas se fecharon tomando que la captura es del "+fmtD(f.capDate)+". Si la sacaron otro día, corregí la fecha acá arriba y se recalcula."}));
+  else if(f.capYInf)box.append(el("div",{class:"small muted",text:"Las fechas sin año se completan con el año de la captura."}));
+  return box;
 }
 function kpi(l,v,cls=""){return el("div",{class:"kpi "+cls},el("div",{class:"l",text:l}),el("div",{class:"v",text:v}))}
 function txLine(r){if(!r)return el("span",{text:"—"});return el("span",{text:dTxt(r.t)+(r.hasTime?" "+hTxt(r.t):" (sin hora)")+" · "+(r.nombre||"sin nombre")+" · "+money(r.bruto??r.monto)+(r.id?" · ID "+r.id:"")})}
