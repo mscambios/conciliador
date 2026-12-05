@@ -612,7 +612,7 @@ async function parseFile(f,walletHint,cuenta,box){
       if(map){const r=parseGeneric(tab,det,map,f.name);if(r.rows.length){r.kind="PDF leído por columnas";r.map=map;return r}}}
     return readVisual(f,walletHint||"billetera");
   }
-  if(isImg(f))return readCaptureFile(f,box||{});
+  if(isImg(f)){try{return await readCaptureFile(f,box||{})}catch(e){if(sample)return readVisual(f,walletHint||"billetera");throw e}}
   const rows=await readSheet(f);const det=detect(rows);
   if(det.kind==="eluter")return parseEluter(rows,det,f.name);
   if(det.kind==="copter")return parseCopter(rows,det,f.name);
