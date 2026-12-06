@@ -914,7 +914,14 @@ function diaBounds(v){const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);i
 function computeRango(R,rows){const G=S.rango;R.rango=G;let sel,inR;
   if(G.mode==="dia"){const D=diaBounds(G.dia);if(!D){R.need=true;return R}
     sel=rows.filter(r=>dTxt(r.t)===D.txt);   // cuenta 1: por la fecha argentina de cada fila
-    inR=r=>r.t>=D.a&&r.t<D.b}                 // cuenta 2: por los milisegundos de 00:00 a 23:59:59
+    R.dayRows=sel;
+    // opcionales dentro del día: empezar después de una transferencia (esa no va) y/o terminar en otra (esa va)
+    const aR=G.after?sel.find(r=>r.key===G.after):null,uR=G.until?sel.find(r=>r.key===G.until):null;
+    if((G.after&&!aR)||(G.until&&!uR)){R.msgs.push(["x","Una de las transferencias elegidas no es de ese día o ya no está en lo cargado. Elegila de nuevo o quitala."]);R.need=true;return R}
+    R.afterR=aR;R.untilR=uR;
+    if(aR)sel=sel.slice(sel.indexOf(aR)+1);
+    if(uR){const j=sel.indexOf(uR);sel=j>-1?sel.slice(0,j+1):[]}
+    inR=r=>r.t>=D.a&&r.t<D.b&&(!aR||cmp(r,aR)>0)&&(!uR||cmp(r,uR)<=0)}  // cuenta 2: por milisegundos y comparando contra las elegidas
   else{const i=G.from?rows.findIndex(r=>r.key===G.from):-1,j=G.to?rows.findIndex(r=>r.key===G.to):-1;
     if(i<0||j<0){if((G.from&&i<0)||(G.to&&j<0))R.msgs.push(["x","Una de las transferencias elegidas ya no está en lo cargado (¿quitaste el archivo?). Elegila de nuevo."]);R.need=true;return R}
     const lo=Math.min(i,j),hi=Math.max(i,j),A=rows[lo],B=rows[hi];R.desde=A;R.hastaR=B;sel=rows.slice(lo,hi+1);
@@ -922,12 +929,22 @@ function computeRango(R,rows){const G=S.rango;R.rango=G;let sel,inR;
   R.sel=sel;let b1=0,c1=0;for(const r of sel){b1+=r.bruto;c1+=r.com}
   let b2=0n,c2=0n,n2=0;for(let k=rows.length-1;k>=0;k--){const r=rows[k];if(!inR(r))continue;b2+=BigInt(r.bruto);c2+=BigInt(r.com);n2++}
   R.n=sel.length;R.bruto=b1;R.com=c1;R.neto=b1-c1;R.check={b2:Number(b2),c2:Number(c2),n2,ok:BigInt(b1)===b2&&BigInt(c1)===c2&&n2===R.n};return R}
-const corteTxt=R=>R.rango?(R.rango.mode==="dia"?"Solo el día "+diaBounds(R.rango.dia).txt+" (de 00:00 a 23:59, hora Argentina)":"Desde "+txLine(R.desde).textContent+" hasta "+txLine(R.hastaR).textContent+" (las dos incluidas)")
+const corteTxt=R=>R.rango?(R.rango.mode==="dia"?"Solo el día "+diaBounds(R.rango.dia).txt+(R.afterR?" · después de "+txLine(R.afterR).textContent+" (esa no va)":" · desde las 00:00")+(R.untilR?" · hasta "+txLine(R.untilR).textContent+" (esa va)":" · hasta las 23:59")+" (hora Argentina)":"Desde "+txLine(R.desde).textContent+" hasta "+txLine(R.hastaR).textContent+" (las dos incluidas)")
   :"Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación");
 const lnk=(text,onclick)=>el("button",{class:"lnk",type:"button",text,onclick});
 function rangoBox(s2,R){const G=S.rango;
   if(G.mode==="dia"){const ds=R.rows.map(r=>r.t);const iso=t=>{const [d,m,y]=dTxt(t).split("/");return y+"-"+m+"-"+d};
-    s2.append(el("label",{style:"max-width:280px"},"¿De qué día? (de 00:00 a 23:59, hora Argentina)",el("input",{type:"date",value:G.dia||"",min:ds.length?iso(Math.min(...ds)):"",max:ds.length?iso(Math.max(...ds)):"",onchange:e=>{S.rango={mode:"dia",dia:e.target.value};render()}})))}
+    s2.append(el("label",{style:"max-width:280px"},"¿De qué día? (de 00:00 a 23:59, hora Argentina)",el("input",{type:"date",value:G.dia||"",min:ds.length?iso(Math.min(...ds)):"",max:ds.length?iso(Math.max(...ds)):"",onchange:e=>{S.rango={mode:"dia",dia:e.target.value};S.picker=null;S.pickQ="";render()}})));
+    if(R.dayRows){const day=R.dayRows,set=(k,v)=>{S.rango={...S.rango,[k]:v};S.picker=null;S.pickQ="";render()};
+      const chosen=(lab,r,pk,k)=>el("div",{class:"note o"},el("b",{text:lab}),txLine(r)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker=pk;render()}})," ",el("button",{class:"b small",type:"button",text:"Quitar",onclick:()=>set(k,null)}));
+      if(R.afterR&&S.picker!=="after")s2.append(chosen("Después de (esta no va): ",R.afterR,"after","after"));
+      if(S.picker==="after")s2.append(picker(day,r=>set("after",r.key),"Elegí la última transferencia de la liquidación anterior: esa no va, va todo lo que entró después."));
+      if(R.untilR&&S.picker!=="until")s2.append(chosen("Hasta (esta va): ",R.untilR,"until","until"));
+      if(S.picker==="until")s2.append(picker(R.afterR?day.slice(day.indexOf(R.afterR)+1):day,r=>set("until",r.key),"Elegí la última transferencia que va (incluida)."));
+      if(!S.picker&&(!R.afterR||!R.untilR)){const ops=[];
+        if(!R.afterR)ops.push(lnk("empezar después de una transferencia",()=>{S.picker="after";S.pickQ="";render()}));
+        if(!R.untilR)ops.push(lnk("terminar en una transferencia",()=>{S.picker="until";S.pickQ="";render()}));
+        s2.append(el("div",{class:"small muted"},"Opcional: ",...ops.flatMap((o,i)=>i?[" · ",o]:[o])))}}}
   else{const fromR=G.from&&R.rows.find(r=>r.key===G.from),toR=G.to&&R.rows.find(r=>r.key===G.to);
     if(fromR&&S.picker!=="from")s2.append(el("div",{class:"note o"},el("b",{text:"Desde (va): "}),txLine(fromR)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker="from";render()}})));
     if(!fromR||S.picker==="from")s2.append(picker(R.rows,r=>{S.rango={...S.rango,from:r.key};S.picker=S.rango.to?null:"to";S.pickQ="";render()},"Elegí la primera transferencia que va (incluida)."));
@@ -1038,7 +1055,7 @@ function renderMain(){
   s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
     el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
   const noTit=!titInfo();if(noTit)s3.append(el("div",{class:"note x",text:"⚠ Falta el titular de la cuenta (arriba, en «Cliente y billetera»): sin eso no se puede saber cuáles son sus propias transferencias, así que no se puede bajar la liquidación."}));
-  if(!R.n&&S.rango)s3.append(el("div",{class:"note x",text:"⚠ Ese día no entró ninguna transferencia de clientes en lo cargado. Revisá la fecha."}));
+  if(!R.n&&S.rango)s3.append(el("div",{class:"note x",text:R.afterR||R.untilR?"⚠ No queda ninguna transferencia entre las elegidas: revisá la de inicio y la final.":"⚠ Ese día no entró ninguna transferencia de clientes en lo cargado. Revisá la fecha."}));
   else if(!R.n)s3.append(el("div",{class:"note x",text:"⚠ No queda ninguna transferencia entre la elegida y el final: revisá el «Hasta» (¿quedó antes que la última de la liquidación anterior?) o la transferencia elegida."}));
   const feeBad=pctErr(S.fee);if(feeBad)s3.append(el("div",{class:"note x",text:"⚠ "+feeBad+" (campo «Comisión de la billetera», arriba). Corregila para poder bajar la liquidación."}));
   const can=R.n&&R.check.ok&&!noTit&&!feeBad&&!S.files.some(f=>f.status==="leyendo");
@@ -1046,7 +1063,7 @@ function renderMain(){
     el("button",{class:"b p",type:"button",disabled:!can,text:"Bajar Excel del cliente",onclick:()=>exportClient(R)}),
     el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel interno",onclick:()=>exportInternal(R)})));
   s3.append(el("div",{class:"small muted",text:"El extracto del cliente muestra cada transferencia en bruto, con fecha y hora argentina, sin comisión. Anotá cuál fue la última transferencia (la última fila): es la que vas a elegir en la próxima liquidación."}));
-  const tb=el("tbody");if(R.cut)tb.append(rowTr(R.cut,"cut","Anterior (no va)"));
+  const tb=el("tbody");if(R.cut||R.afterR)tb.append(rowTr(R.cut||R.afterR,"cut","Anterior (no va)"));
   R.sel.slice(0,S.showN).forEach((r,i)=>tb.append(rowTr(r,i===R.sel.length-1?"cut":"",i===R.sel.length-1?(i+1)+" · última":String(i+1))));
   s3.append(el("div",{class:"tw"},el("table",{},el("thead",{},el("tr",{},...["#","Fecha","Hora","Nombre"].map(t=>el("th",{text:t})),el("th",{class:"n",text:"Bruto"}),el("th",{class:"n",text:"Comisión"}),el("th",{text:"ID"}),el("th",{text:"Origen"}),el("th",{text:""}))),tb)));
   if(R.sel.length>S.showN)s3.append(el("button",{class:"b",type:"button",text:"Mostrar más ("+(R.sel.length-S.showN)+")",onclick:()=>{S.showN+=1000;render()}}));
