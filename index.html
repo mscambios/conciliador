@@ -62,7 +62,8 @@ h3{font-size:16px;margin:0;text-wrap:balance}
 label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px;min-width:0}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;min-width:0}
 input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-button.b{font:inherit;font-weight:600;border-radius:6px;padding:7px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.lnk{font:inherit;background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer}
+.b{font:inherit;font-weight:600;border-radius:6px;padding:7px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 button.b:hover{border-color:var(--accent)}
 button.p{background:linear-gradient(90deg,var(--accent),var(--teal));color:#fff;border-color:transparent}
 button.p:hover{filter:brightness(1.07)}
@@ -199,7 +200,7 @@ function parseDateTime(dv,hv,offH,mdy){
 
 /* ---------- estado (vive solo en esta pestaña; no se guarda nada en ningún lado) ---------- */
 let sample=null,dl=null;
-const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:""};
+const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:null,picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:""};
 /* ---------- modo claro / oscuro ---------- */
 const TK="ms-conciliador-tema";
 function curTheme(){const t=document.documentElement.dataset.theme;return t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}
@@ -880,6 +881,7 @@ function allRows(){
 function compute(){
   const rows=allRows();const R={rows,sel:[],cut:null,msgs:[],need:false,n:0,bruto:0,com:0,neto:0,check:{ok:false}};
   if(!rows.length)return R;
+  if(S.rango)return computeRango(R,rows);
   let start=0;
   if(S.first){start=0}
   else if(S.cut){const i=rows.findIndex(r=>r.key===S.cut.key);
@@ -906,6 +908,33 @@ function compute(){
   R.check={b2:Number(b2),c2:Number(c2),n2,ok:BigInt(b1)===b2&&BigInt(c1)===c2&&n2===R.n};
   return R;
 }
+
+// Opcional: un solo día, o desde una transferencia hasta otra (las dos incluidas). Misma doble cuenta que lo normal.
+function diaBounds(v){const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!m)return null;const a=wallToEpoch(+m[1],+m[2],+m[3],0,0,0,ART_OFF);return{a,b:a+86400000,txt:m[3]+"/"+m[2]+"/"+m[1]}}
+function computeRango(R,rows){const G=S.rango;R.rango=G;let sel,inR;
+  if(G.mode==="dia"){const D=diaBounds(G.dia);if(!D){R.need=true;return R}
+    sel=rows.filter(r=>dTxt(r.t)===D.txt);   // cuenta 1: por la fecha argentina de cada fila
+    inR=r=>r.t>=D.a&&r.t<D.b}                 // cuenta 2: por los milisegundos de 00:00 a 23:59:59
+  else{const i=G.from?rows.findIndex(r=>r.key===G.from):-1,j=G.to?rows.findIndex(r=>r.key===G.to):-1;
+    if(i<0||j<0){if((G.from&&i<0)||(G.to&&j<0))R.msgs.push(["x","Una de las transferencias elegidas ya no está en lo cargado (¿quitaste el archivo?). Elegila de nuevo."]);R.need=true;return R}
+    const lo=Math.min(i,j),hi=Math.max(i,j),A=rows[lo],B=rows[hi];R.desde=A;R.hastaR=B;sel=rows.slice(lo,hi+1);
+    inR=r=>cmp(r,A)>=0&&cmp(r,B)<=0}
+  R.sel=sel;let b1=0,c1=0;for(const r of sel){b1+=r.bruto;c1+=r.com}
+  let b2=0n,c2=0n,n2=0;for(let k=rows.length-1;k>=0;k--){const r=rows[k];if(!inR(r))continue;b2+=BigInt(r.bruto);c2+=BigInt(r.com);n2++}
+  R.n=sel.length;R.bruto=b1;R.com=c1;R.neto=b1-c1;R.check={b2:Number(b2),c2:Number(c2),n2,ok:BigInt(b1)===b2&&BigInt(c1)===c2&&n2===R.n};return R}
+const corteTxt=R=>R.rango?(R.rango.mode==="dia"?"Solo el día "+diaBounds(R.rango.dia).txt+" (de 00:00 a 23:59, hora Argentina)":"Desde "+txLine(R.desde).textContent+" hasta "+txLine(R.hastaR).textContent+" (las dos incluidas)")
+  :"Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación");
+const lnk=(text,onclick)=>el("button",{class:"lnk",type:"button",text,onclick});
+function rangoBox(s2,R){const G=S.rango;
+  if(G.mode==="dia"){const ds=R.rows.map(r=>r.t);const iso=t=>{const [d,m,y]=dTxt(t).split("/");return y+"-"+m+"-"+d};
+    s2.append(el("label",{style:"max-width:280px"},"¿De qué día? (de 00:00 a 23:59, hora Argentina)",el("input",{type:"date",value:G.dia||"",min:ds.length?iso(Math.min(...ds)):"",max:ds.length?iso(Math.max(...ds)):"",onchange:e=>{S.rango={mode:"dia",dia:e.target.value};render()}})))}
+  else{const fromR=G.from&&R.rows.find(r=>r.key===G.from),toR=G.to&&R.rows.find(r=>r.key===G.to);
+    if(fromR&&S.picker!=="from")s2.append(el("div",{class:"note o"},el("b",{text:"Desde (va): "}),txLine(fromR)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker="from";render()}})));
+    if(!fromR||S.picker==="from")s2.append(picker(R.rows,r=>{S.rango={...S.rango,from:r.key};S.picker=S.rango.to?null:"to";S.pickQ="";render()},"Elegí la primera transferencia que va (incluida)."));
+    else{if(toR&&S.picker!=="to")s2.append(el("div",{class:"note o"},el("b",{text:"Hasta (va): "}),txLine(toR)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker="to";render()}})));
+      if(!toR||S.picker==="to")s2.append(picker(R.rows.slice(R.rows.indexOf(fromR)),r=>{S.rango={...S.rango,to:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que va (incluida)."))}}
+  for(const[k,m]of R.msgs)s2.append(el("div",{class:"note "+k,text:m}));
+  s2.append(el("div",{class:"small muted"},lnk("← Volver a lo normal (desde la última liquidación)",()=>{S.rango=null;S.picker=null;S.pickQ="";render()})))}
 
 /* ---------- pantalla ---------- */
 function dropZone(text,sub,acc){
@@ -944,7 +973,7 @@ function badBox(f){const d=el("details",{class:"small"},el("summary",{text:"⚠ 
   d.append(ul,el("div",{class:"muted",text:"Si alguna es una transferencia de verdad, sumala a mano abajo («Sumar una transferencia a mano»)."}));return d}
 const isPdfName=n=>/\.pdf$/i.test(n),isImgName=n=>IMG_EXT.test(n);
 function render(){try{renderMain()}catch(e){showCrash(e)}}
-function resetRow(){return el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},picker:null,pickQ:"",showN:300,ask:false});render()}else{S.ask=true;render()}}}),
+function resetRow(){return el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:null,picker:null,pickQ:"",showN:300,ask:false});render()}else{S.ask=true;render()}}}),
     S.ask?el("span",{class:"small",text:"Tocá de nuevo para confirmar."}):null)}
 function showCrash(e){let b=document.getElementById("crash");if(!b){b=el("div",{id:"crash",class:"note x",style:"position:sticky;top:0;z-index:50;margin:8px"});document.body.prepend(b)}
   b.textContent="";b.append(el("b",{text:"Algo falló en la página: "}),String(e?.message||e).slice(0,200)+". Lo que cargaste sigue acá; si la pantalla quedó rara, tocá «Quitar» en el último archivo o recargá la página. ",
@@ -976,25 +1005,27 @@ function renderMain(){
   if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
   s1.append(manualBox());w.append(s1);
   // 2 · última de la liquidación anterior
-  const s2=el("section",{class:"panel stack"},el("h2",{text:"2 · Última transferencia de la liquidación anterior"}));
+  const s2=el("section",{class:"panel stack"},el("h2",{text:!S.rango?"2 · Última transferencia de la liquidación anterior":S.rango.mode==="dia"?"2 · Un solo día":"2 · Desde y hasta qué transferencia"}));
   if(!R.rows.length)s2.append(el("div",{class:OWN.length?"note w":"small muted",text:OWN.length?"Todo lo que entró en lo cargado es del propio titular ("+OWN.length+" transferencias, "+money(OWN.reduce((a,r)=>a+r.monto,0))+"): no hay transferencias de clientes para liquidar.":"Primero subí el extracto."}));
+  else if(S.rango)rangoBox(s2,R);
   else{
     s2.append(el("div",{class:"small",text:"Buscá la última transferencia que entró en la liquidación anterior. Esa NO se cuenta; se cuenta todo lo que entró después."}));
     if(S.cut&&!S.first&&R.cut)s2.append(el("div",{class:"note o"},el("b",{text:"Elegida: "}),txLine(R.cut)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.cut=null;S.picker="cut";render()}})));
     for(const[k,m]of R.msgs)s2.append(el("div",{class:"note "+k,text:m}));
     if(!S.cut||S.picker==="cut"||!R.cut){if(!S.first)s2.append(picker(R.rows,r=>{S.cut={key:r.key};S.picker=null;S.pickQ="";S.hasta={mode:"all"};render()}))}
     s2.append(el("label",{style:"flex-direction:row;align-items:center;gap:8px;color:var(--ink)"},el("input",{type:"checkbox",checked:S.first,onchange:e=>{S.first=e.target.checked;render()}}),"Es la primera liquidación de este cliente: contar todo el extracto"));
+    s2.append(el("div",{class:"small muted"},"Otra forma: ",lnk("solo un día",()=>{S.rango={mode:"dia",dia:""};S.picker=null;S.pickQ="";render()})," · ",lnk("elegir desde y hasta",()=>{S.rango={mode:"manual"};S.picker="from";S.pickQ="";render()})));
   }
   w.append(s2);
   // 3 · liquidación
   const s3=el("section",{class:"panel stack"},el("h2",{text:"3 · Liquidación"}));
-  if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?"Elegí arriba la última transferencia de la liquidación anterior.":OWN.length?"No hay nada para liquidar: todo lo que entró es del propio titular.":"Subí un extracto para ver la liquidación."}));w.append(s3);if(S.files.length||S.mans.length)w.append(resetRow());window.scrollTo(0,keepScroll);return}
-  s3.append(el("div",{class:"row"},el("label",{},"Hasta",el("select",{onchange:e=>{S.hasta={mode:e.target.value};if(e.target.value==="key")S.picker="end";render()}},
+  if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?(!S.rango?"Elegí arriba la última transferencia de la liquidación anterior.":S.rango.mode==="dia"?"Elegí arriba el día.":"Elegí arriba la primera y la última transferencia."):OWN.length?"No hay nada para liquidar: todo lo que entró es del propio titular.":"Subí un extracto para ver la liquidación."}));w.append(s3);if(S.files.length||S.mans.length)w.append(resetRow());window.scrollTo(0,keepScroll);return}
+  if(!S.rango)s3.append(el("div",{class:"row"},el("label",{},"Hasta",el("select",{onchange:e=>{S.hasta={mode:e.target.value};if(e.target.value==="key")S.picker="end";render()}},
       ...[["all","Todo lo cargado (hasta ahora)"],["time","Una fecha y hora"],["key","Una transferencia (incluida)"]].map(([v,t])=>el("option",{value:v,selected:S.hasta.mode===v,text:t})))),
     S.hasta.mode==="time"?el("label",{},"Fecha y hora (Argentina)",el("input",{type:"datetime-local",step:"1",value:S.hasta.tTxt||"",onchange:e=>{const v=e.target.value,m=v.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);S.hasta={mode:"time",tTxt:v,t:m?wallToEpoch(+m[1],+m[2],+m[3],+m[4],+m[5],+(m[6]||0),ART_OFF):null};render()}})):null,
     S.hasta.mode==="key"?el("button",{class:"b",type:"button",text:S.hasta.key?"Cambiar":"Elegir",onclick:()=>{S.picker=S.picker==="end"?null:"end";render()}}):null));
-  if(S.hasta.mode==="key"&&S.hasta.key)s3.append(el("div",{class:"small"},"Hasta: ",txLine(R.rows.find(r=>r.key===S.hasta.key))));
-  if(S.picker==="end"){const base=R.cut?R.rows.slice(R.rows.indexOf(R.cut)+1):R.rows;s3.append(picker(base,r=>{S.hasta={mode:"key",key:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que entra en esta liquidación."))}
+  if(!S.rango&&S.hasta.mode==="key"&&S.hasta.key)s3.append(el("div",{class:"small"},"Hasta: ",txLine(R.rows.find(r=>r.key===S.hasta.key))));
+  if(!S.rango&&S.picker==="end"){const base=R.cut?R.rows.slice(R.rows.indexOf(R.cut)+1):R.rows;s3.append(picker(base,r=>{S.hasta={mode:"key",key:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que entra en esta liquidación."))}
   s3.append(el("div",{class:"kpis"},kpi("Entró (bruto)",money(R.bruto),"main"),kpi("Transferencias",String(R.n)),kpi("Comisión billetera",money(R.com),"int"),kpi("Neto en la cuenta",money(R.neto),"int")));
   if(R.sel.length){const a=R.sel[0],b=R.sel[R.sel.length-1];s3.append(el("div",{class:"small muted",text:"Desde "+dTxt(a.t)+(a.hasTime?" "+hTxt(a.t):"")+" hasta "+dTxt(b.t)+(b.hasTime?" "+hTxt(b.t):"")+" (hora Argentina)."}))}
   const nd=S.files.flatMap(f=>f.dudas||[]).filter(d=>!d.ok&&!d.no).length;
@@ -1007,7 +1038,8 @@ function renderMain(){
   s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
     el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
   const noTit=!titInfo();if(noTit)s3.append(el("div",{class:"note x",text:"⚠ Falta el titular de la cuenta (arriba, en «Cliente y billetera»): sin eso no se puede saber cuáles son sus propias transferencias, así que no se puede bajar la liquidación."}));
-  if(!R.n)s3.append(el("div",{class:"note x",text:"⚠ No queda ninguna transferencia entre la elegida y el final: revisá el «Hasta» (¿quedó antes que la última de la liquidación anterior?) o la transferencia elegida."}));
+  if(!R.n&&S.rango)s3.append(el("div",{class:"note x",text:"⚠ Ese día no entró ninguna transferencia de clientes en lo cargado. Revisá la fecha."}));
+  else if(!R.n)s3.append(el("div",{class:"note x",text:"⚠ No queda ninguna transferencia entre la elegida y el final: revisá el «Hasta» (¿quedó antes que la última de la liquidación anterior?) o la transferencia elegida."}));
   const feeBad=pctErr(S.fee);if(feeBad)s3.append(el("div",{class:"note x",text:"⚠ "+feeBad+" (campo «Comisión de la billetera», arriba). Corregila para poder bajar la liquidación."}));
   const can=R.n&&R.check.ok&&!noTit&&!feeBad&&!S.files.some(f=>f.status==="leyendo");
   s3.append(el("div",{class:"row"},
@@ -1131,7 +1163,7 @@ function exportClient(R){
   aoa.push([],["Total",R.n+" transferencias",R.bruto/100,"","",""]);save(fname(R,""),aoa,[12,18,34,15,16,40]); // total en C: así sumar la columna E da solo las transferencias
 }
 function exportInternal(R){
-  const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+String(parsePct(S.fee)).replace(".",",")+"%"],["Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación")],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
+  const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+String(parsePct(S.fee)).replace(".",",")+"%"],[corteTxt(R)],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.com/100,(r.bruto-r.com)/100,r.id,r.src]);
   aoa.push([],["Total bruto",R.n+" transf.",R.bruto/100],["Total comisión","",R.com/100],["Total neto","",R.neto/100]);save(fname(R," - INTERNO"),aoa,[14,12,34,15,16,12,16,40,30]); // totales en C, fuera de E/F/G
 }
