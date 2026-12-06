@@ -141,9 +141,13 @@ const dTxt=t=>fD.format(new Date(t)), hTxt=t=>fT.format(new Date(t));
 const norm=s=>String(s??"").replace(/^[\uFEFF"\s]+|["\s]+$/g,"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const slug=s=>norm(s).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,60)||"cliente";
 function wallToEpoch(y,mo,d,h,mi,s,offH){return Date.UTC(y,mo-1,d,h||0,mi||0,s||0)-offH*3600000}
-function pctErr(v){const t=String(v??"").trim();if(!t)return"";const x=t.replace(/%/g,"").replace(",",".").trim();
-  if(!/^\d+(\.\d+)?$/.test(x))return/^-/.test(x)?"La comisión no puede ser negativa.":"La comisión tiene que ser un número, por ejemplo 0,4.";const n=+x;if(n>10)return"Una comisión de "+n+"% es demasiado alta: revisala (por ejemplo 0,4).";return""}
-function parsePct(v){if(pctErr(v))return 0;if(v==null||v==="")return 0;const n=parseFloat(String(v).replace(/%/g,"").replace(",",".").trim());return isFinite(n)?n:0}
+function pctNum(v){ // comisión: acepta 0,4 · 0.4 · ,4 · .4 · 0,4% · 1.25 · 1,25 → número, "" si vacío, NaN si no es número
+  let t=String(v??"").replace(/[%\s]/g,"");if(!t)return"";const neg=/^-/.test(t);t=t.replace(/^[-+]/,"");
+  const dec=Math.max(t.lastIndexOf(","),t.lastIndexOf("."));if(dec>-1)t=t.slice(0,dec).replace(/[.,]/g,"")+"."+t.slice(dec+1);
+  if(t.startsWith("."))t="0"+t;if(t.endsWith("."))t=t.slice(0,-1);if(!/^\d+(\.\d+)?$/.test(t))return NaN;return neg?-(+t):+t}
+function pctErr(v){const n=pctNum(v);if(n==="")return"";if(Number.isNaN(n))return"La comisión tiene que ser un número, por ejemplo 0,4.";
+  if(n<0)return"La comisión no puede ser negativa.";if(n>10)return"Una comisión de "+String(n).replace(".",",")+"% es demasiado alta: revisala (por ejemplo 0,4).";return""}
+function parsePct(v){if(pctErr(v))return 0;const n=pctNum(v);return n===""?0:n}
 function h53(str){let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<str.length;i++){const ch=str.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}
   h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
   return (4294967296*(2097151&h2)+(h1>>>0)).toString(36)}
@@ -953,10 +957,10 @@ function renderMain(){
   const ws=el("select",{onchange:e=>{S.billetera=e.target.value;render()}},...WALLETS.map(([v,n])=>el("option",{value:v,selected:v===S.billetera,text:n})));
   w.append(el("section",{class:"panel stack"},el("h2",{text:"Cliente y billetera"}),
     el("div",{class:"grid2"},
-      el("label",{},"Cliente (para el nombre del archivo)",el("input",{value:S.cliente,placeholder:"Ej.: Gélica",onchange:e=>{S.cliente=e.target.value.trim()}})),
+      el("label",{},"Cliente (para el nombre del archivo)",el("input",{value:S.cliente,placeholder:"Ej.: Ganga Home",onchange:e=>{S.cliente=e.target.value.trim()}})),
       el("label",{},"Billetera",ws),
       S.billetera==="otra"?el("label",{},"Nombre de la billetera",el("input",{value:S.otra,onchange:e=>{S.otra=e.target.value.trim();render()}})):null,
-      el("label",{},"Comisión de la billetera % (interno)",el("input",{value:S.fee,inputmode:"decimal",placeholder:"Ej.: 0,4",class:pctErr(S.fee)?"need":"",onchange:e=>{S.fee=e.target.value;render()}}),pctErr(S.fee)?el("span",{class:"small",style:"color:var(--bad)",text:"⚠ "+pctErr(S.fee)}):null),
+      el("label",{},"Comisión de la billetera % (interno)",el("input",{value:S.fee,inputmode:"decimal",class:pctErr(S.fee)?"need":"",onchange:e=>{S.fee=e.target.value;render()}}),pctErr(S.fee)?el("span",{class:"small",style:"color:var(--bad)",text:"⚠ "+pctErr(S.fee)}):null),
       el("label",{},"Titular de la cuenta (nombre completo y/o CUIT)",el("input",{value:S.titular,placeholder:"Nombre completo y/o CUIT (ej.: Juan Carlos Pérez 20-12345678-9)",class:titInfo()?"":"need",onchange:e=>{S.titular=e.target.value;render()}}))),
     titNote(),
     WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null));
@@ -1147,7 +1151,7 @@ function exportClient(R){
   aoa.push([],["Total",R.n+" transferencias","","",R.bruto/100,""]);save(fname(R,""),aoa,[12,10,34,15,16,40]);
 }
 function exportInternal(R){
-  const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+(S.fee||"0")+"%"],["Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación")],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
+  const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+String(parsePct(S.fee)).replace(".",",")+"%"],["Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación")],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.com/100,(r.bruto-r.com)/100,r.id,r.src]);
   aoa.push([],["Total",R.n+" transf.","","",R.bruto/100,R.com/100,R.neto/100,"",""]);save(fname(R," - INTERNO"),aoa,[12,10,34,15,16,12,16,40,30]);
 }
