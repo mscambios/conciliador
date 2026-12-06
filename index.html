@@ -1129,10 +1129,10 @@ async function copyText(txt,btn){
 }
 function copyClient(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Monto","ID de la operación"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),r.id||""]);
-  aoa.push(["Total",R.n+" transferencias","","",nAR(R.bruto),""]);copyText(tsv(aoa),btn)}
+  aoa.push(["Total",R.n+" transferencias",nAR(R.bruto),"","",""]);copyText(tsv(aoa),btn)}
 function copyInternal(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),nAR(r.com),nAR(r.bruto-r.com),r.id||"",r.src]);
-  aoa.push(["Total",R.n+" transf.","","",nAR(R.bruto),nAR(R.com),nAR(R.neto),"",""]);copyText(tsv(aoa),btn)}
+  aoa.push(["Total bruto",R.n+" transf.",nAR(R.bruto)],["Total comisión","",nAR(R.com)],["Total neto","",nAR(R.neto)]);copyText(tsv(aoa),btn)}
 
 /* ---------- exportar ---------- */
 async function save(name,aoa,cols){
@@ -1148,12 +1148,12 @@ function fname(R,suf){const a=R.sel[0],b=R.sel[R.sel.length-1];return ((S.client
 function exportClient(R){
   const aoa=[[(S.cliente||"Cliente")+" — transferencias recibidas"],["Montos en bruto, como los transfirió cada cliente. Fecha y hora de Argentina."],[],["Fecha","Hora","Nombre","CUIT","Monto","ID de la operación"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.id||""]);
-  aoa.push([],["Total",R.n+" transferencias","","",R.bruto/100,""]);save(fname(R,""),aoa,[12,10,34,15,16,40]);
+  aoa.push([],["Total",R.n+" transferencias",R.bruto/100,"","",""]);save(fname(R,""),aoa,[12,18,34,15,16,40]); // total en C: así sumar la columna E da solo las transferencias
 }
 function exportInternal(R){
   const aoa=[[(S.cliente||"Cliente")+" · "+walletName()+" — detalle interno (no mandar al cliente)"],["Comisión billetera "+String(parsePct(S.fee)).replace(".",",")+"%"],["Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación")],[],["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
   for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",r.bruto/100,r.com/100,(r.bruto-r.com)/100,r.id,r.src]);
-  aoa.push([],["Total",R.n+" transf.","","",R.bruto/100,R.com/100,R.neto/100,"",""]);save(fname(R," - INTERNO"),aoa,[12,10,34,15,16,12,16,40,30]);
+  aoa.push([],["Total bruto",R.n+" transf.",R.bruto/100],["Total comisión","",R.com/100],["Total neto","",R.neto/100]);save(fname(R," - INTERNO"),aoa,[14,12,34,15,16,12,16,40,30]); // totales en C, fuera de E/F/G
 }
 
 /* ---------- arranque ---------- */
