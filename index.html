@@ -1006,16 +1006,13 @@ function renderMain(){
   if(S.files.some(f=>f.status==="leyendo"))s3.append(el("div",{class:"note w",text:"Todavía se están leyendo archivos: esperá a que terminen."}));
   s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
     el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
-  const noTit=!titInfo();if(noTit)s3.append(el("div",{class:"note x",text:"⚠ Falta el titular de la cuenta (arriba, en «Cliente y billetera»): sin eso no se puede saber cuáles son sus propias transferencias, así que no se puede copiar ni bajar la liquidación."}));
+  const noTit=!titInfo();if(noTit)s3.append(el("div",{class:"note x",text:"⚠ Falta el titular de la cuenta (arriba, en «Cliente y billetera»): sin eso no se puede saber cuáles son sus propias transferencias, así que no se puede bajar la liquidación."}));
   if(!R.n)s3.append(el("div",{class:"note x",text:"⚠ No queda ninguna transferencia entre la elegida y el final: revisá el «Hasta» (¿quedó antes que la última de la liquidación anterior?) o la transferencia elegida."}));
-  const feeBad=pctErr(S.fee);if(feeBad)s3.append(el("div",{class:"note x",text:"⚠ "+feeBad+" (campo «Comisión de la billetera», arriba). Corregila para poder copiar o bajar la liquidación."}));
+  const feeBad=pctErr(S.fee);if(feeBad)s3.append(el("div",{class:"note x",text:"⚠ "+feeBad+" (campo «Comisión de la billetera», arriba). Corregila para poder bajar la liquidación."}));
   const can=R.n&&R.check.ok&&!noTit&&!feeBad&&!S.files.some(f=>f.status==="leyendo");
   s3.append(el("div",{class:"row"},
-    el("button",{class:"b p",type:"button",disabled:!can,text:"Copiar extracto para el cliente",onclick:e=>copyClient(R,e.target)}),
-    el("button",{class:"b",type:"button",disabled:!can,text:"Copiar detalle interno",onclick:e=>copyInternal(R,e.target)}),
-    canDl()?el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel del cliente",onclick:()=>exportClient(R)}):null,
-    canDl()?el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel interno",onclick:()=>exportInternal(R)}):null));
-  s3.append(el("div",{class:"small muted",text:"«Copiar» deja la tabla lista para pegar en Excel o Google Sheets (Ctrl+V / Cmd+V): cada dato cae en su columna."}));
+    el("button",{class:"b p",type:"button",disabled:!can,text:"Bajar Excel del cliente",onclick:()=>exportClient(R)}),
+    el("button",{class:"b",type:"button",disabled:!can,text:"Bajar Excel interno",onclick:()=>exportInternal(R)})));
   s3.append(el("div",{class:"small muted",text:"El extracto del cliente muestra cada transferencia en bruto, con fecha y hora argentina, sin comisión. Anotá cuál fue la última transferencia (la última fila): es la que vas a elegir en la próxima liquidación."}));
   const tb=el("tbody");if(R.cut)tb.append(rowTr(R.cut,"cut","Anterior (no va)"));
   R.sel.slice(0,S.showN).forEach((r,i)=>tb.append(rowTr(r,i===R.sel.length-1?"cut":"",i===R.sel.length-1?(i+1)+" · última":String(i+1))));
@@ -1117,23 +1114,6 @@ function updateAges(){const a=document.getElementById("ageLine");if(!a)return;co
 
 // Afuera de claude.ai (página propia) se descarga normal; adentro, solo con el permiso de descargas
 const canDl=()=>!!dl||!window.claude;
-/* ---------- copiar (funciona aunque no se pueda descargar) ---------- */
-const nAR=c=>(c<0?"-":"")+(Math.abs(c)/100).toFixed(2).replace(".",",");
-const safeCell=v=>{const t=String(v??"").replace(/[\t\n\r]+/g," ");return /^[=+@]/.test(t)||/^-(?![\d,.]+$)/.test(t)?"'"+t:t};
-const tsv=aoa=>aoa.map(r=>r.map(safeCell).join("\t")).join("\n");
-async function copyText(txt,btn){
-  let ok=false;try{await navigator.clipboard.writeText(txt);ok=true}catch(e){}
-  if(!ok){try{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.opacity="0";document.body.append(ta);ta.select();ok=document.execCommand("copy");ta.remove()}catch(e){}}
-  if(ok){const old=btn.textContent;btn.textContent="✓ Copiado: pegalo en Excel";setTimeout(()=>{btn.textContent=old},2500)}
-  else{const ta=el("textarea",{class:"small",style:"width:100%;height:160px",readonly:true});ta.value=txt;btn.closest("section").append(el("div",{class:"note w",text:"No pude copiar solo: seleccioná todo el texto de abajo (Ctrl+A / Cmd+A) y copialo."}),ta);ta.focus();ta.select()}
-}
-function copyClient(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Monto","ID de la operación"]];
-  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),r.id||""]);
-  aoa.push(["Total",R.n+" transferencias",nAR(R.bruto),"","",""]);copyText(tsv(aoa),btn)}
-function copyInternal(R,btn){const aoa=[["Fecha","Hora","Nombre","CUIT","Bruto","Comisión","Neto","ID","Origen"]];
-  for(const r of R.sel)aoa.push([dTxt(r.t),r.hasTime?hTxt(r.t):"",r.nombre,r.cuit||"",nAR(r.bruto),nAR(r.com),nAR(r.bruto-r.com),r.id||"",r.src]);
-  aoa.push(["Total bruto",R.n+" transf.",nAR(R.bruto)],["Total comisión","",nAR(R.com)],["Total neto","",nAR(R.neto)]);copyText(tsv(aoa),btn)}
-
 /* ---------- exportar ---------- */
 async function save(name,aoa,cols){
   const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=cols.map(w=>({wch:w}));
