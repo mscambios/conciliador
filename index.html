@@ -950,9 +950,10 @@ function computeRango(R,rows){const G=S.rango;R.rango=G;let sel,inR;
   R.n=sel.length;R.bruto=b1;R.com=c1;R.neto=b1-c1;R.check={b2:Number(b2),c2:Number(c2),n2,ok:BigInt(b1)===b2&&BigInt(c1)===c2&&n2===R.n};return R}
 const corteTxt=R=>R.rango?(R.rango.mode==="bot"?"Rango como en el bot: "+R.bot.cmd+" (desde "+R.bot.d0+" "+R.bot.h0+":00 hasta "+R.bot.d1+" "+R.bot.h1+":59, los dos minutos incluidos, hora Argentina)":R.rango.mode==="dia"?"Solo el día "+diaBounds(R.rango.dia).txt+(R.afterR?" · después de "+txLine(R.afterR).textContent+" (esa no va)":" · desde las 00:00")+(R.untilR?" · hasta "+txLine(R.untilR).textContent+" (esa va)":" · hasta las 23:59")+" (hora Argentina)":"Desde "+txLine(R.desde).textContent+" hasta "+txLine(R.hastaR).textContent+" (las dos incluidas)")
   :"Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación");
+const botChk=()=>el("label",{style:"flex-direction:row;align-items:center;gap:8px;color:var(--ink)"},el("input",{type:"checkbox",checked:S.rango?.mode==="bot",onchange:e=>{S.rango=e.target.checked?{mode:"bot",txt:""}:null;S.picker=null;S.pickQ="";render()}}),"Usar el /rango del bot (el mismo que pedís en Telegram)");
 const lnk=(text,onclick)=>el("button",{class:"lnk",type:"button",text,onclick});
 function rangoBox(s2,R){const G=S.rango;
-  if(G.mode==="bot"){
+  if(G.mode==="bot"){s2.append(botChk());
     const inp=el("input",{type:"text",value:G.txt||"",placeholder:"/rango 03/12/2026 20:06 04/12/2026 19:53",style:"font-family:var(--mono,monospace)",onchange:e=>{S.rango={mode:"bot",txt:e.target.value};render()},onkeydown:e=>{if(e.key==="Enter")e.target.blur()}});
     s2.append(el("label",{},"Pegá o escribí el /rango, igual que en el bot",inp));
     if(R.bot){const B=R.bot;s2.append(el("div",{class:"note o"},el("b",{text:"Rango: "}),"desde "+B.d0+" "+B.h0+" hasta "+B.d1+" "+B.h1+" (hora Argentina). Entran los dos minutos, el de inicio y el final, igual que en el bot."));
@@ -978,7 +979,7 @@ function rangoBox(s2,R){const G=S.rango;
     else{if(toR&&S.picker!=="to")s2.append(el("div",{class:"note o"},el("b",{text:"Hasta (va): "}),txLine(toR)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker="to";render()}})));
       if(!toR||S.picker==="to")s2.append(picker(R.rows.slice(R.rows.indexOf(fromR)),r=>{S.rango={...S.rango,to:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que va (incluida)."))}}
   for(const[k,m]of R.msgs)s2.append(el("div",{class:"note "+k,text:m}));
-  s2.append(el("div",{class:"small muted"},lnk("← Volver a lo normal (desde la última liquidación)",()=>{S.rango=null;S.picker=null;S.pickQ="";render()})))}
+  if(G.mode!=="bot")s2.append(el("div",{class:"small muted"},lnk("← Volver a lo normal (desde la última liquidación)",()=>{S.rango=null;S.picker=null;S.pickQ="";render()})))}
 
 /* ---------- pantalla ---------- */
 function dropZone(text,sub,acc){
@@ -1058,7 +1059,8 @@ function renderMain(){
     for(const[k,m]of R.msgs)s2.append(el("div",{class:"note "+k,text:m}));
     if(!S.cut||S.picker==="cut"||!R.cut){if(!S.first)s2.append(picker(R.rows,r=>{S.cut={key:r.key};S.picker=null;S.pickQ="";S.hasta={mode:"all"};render()}))}
     s2.append(el("label",{style:"flex-direction:row;align-items:center;gap:8px;color:var(--ink)"},el("input",{type:"checkbox",checked:S.first,onchange:e=>{S.first=e.target.checked;render()}}),"Es la primera liquidación de este cliente: contar todo el extracto"));
-    s2.append(el("div",{class:"small muted"},"Otra forma: ",lnk("como el /rango del bot",()=>{S.rango={mode:"bot",txt:""};S.picker=null;S.pickQ="";render()})," · ",lnk("solo un día",()=>{S.rango={mode:"dia",dia:""};S.picker=null;S.pickQ="";render()})," · ",lnk("elegir desde y hasta",()=>{S.rango={mode:"manual"};S.picker="from";S.pickQ="";render()})));
+    s2.append(botChk());
+    s2.append(el("div",{class:"small muted"},"Otra forma: ",lnk("solo un día",()=>{S.rango={mode:"dia",dia:""};S.picker=null;S.pickQ="";render()})," · ",lnk("elegir desde y hasta",()=>{S.rango={mode:"manual"};S.picker="from";S.pickQ="";render()})));
   }
   w.append(s2);
   // 3 · liquidación
