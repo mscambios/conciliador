@@ -598,6 +598,8 @@ async function readCapture(img,ocrFn,today,onStep){
     const motivos=[];
     const amtOk=clear(va);
     if(!amtOk)motivos.push("monto dudoso");
+    {const raw=(e.t||[]).join("").replace(/\s/g,"");const mt=!/[$a-z]/i.test(raw)&&raw.match(/^(\d{1,2})[:.,']?(\d{2})(,00)?$/); // «13:21» leído como 13,21: es la hora, no un monto
+      if(mt&&+mt[1]<24&&+mt[2]<60&&!sg&&!col?.green&&!col?.red)motivos.push("puede ser una hora y no un monto");}
     if(!d)motivos.push("sin fecha");else if(vd.best&&(vd.n<2||vd.second>=vd.n)&&dReads.length>1)motivos.push("fecha dudosa");
     if(dir==="?")motivos.push("no se sabe si entra o sale");
     if(cut)motivos.push("fila cortada en el borde de la captura");
@@ -661,7 +663,7 @@ async function decodeImg(f){
   const heic=!avif&&(/ftyp(heic|heix|hevc|heim|heis|mif1|msf1)/.test(ftyp)||/\.(heic|heif)$/i.test(f.name));
   const tiff=(hd[0]===0x49&&hd[1]===0x49&&hd[2]===0x2A)||(hd[0]===0x4D&&hd[1]===0x4D&&hd[3]===0x2A)||/\.tiff?$/i.test(f.name);
   // se dibuja en un lienzo (las enormes se achican a 1440 px de ancho, alcanza para leer y es más rápido); si sale toda de un color, el navegador no la decodificó bien
-  const draw=src=>{if(!src||!src.width||!src.height)return null;const k=Math.min(1,1440/src.width),W=Math.round(src.width*k),H=Math.round(src.height*k);
+  const draw=src=>{if(!src||!src.width||!src.height)return null;const k=Math.min(1,1440/Math.min(src.width,src.height)),W=Math.round(src.width*k),H=Math.round(src.height*k);
     const cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});cx.drawImage(src,0,0,W,H);const px=cx.getImageData(0,0,W,H).data;
     let mn=255,mx=0;for(let i=0;i<px.length;i+=4*97){const v=px[i]+px[i+1]+px[i+2];if(v<mn)mn=v;if(v>mx)mx=v}return mx-mn<6?null:{W,H,px,cv}};
   const native=async()=>{let b=null;try{b=await createImageBitmap(f)}catch(e){}let r=draw(b);if(r)return r;
@@ -674,7 +676,8 @@ async function decodeImg(f){
   if(!out)throw new Error("No pude abrir la imagen: está dañada o no es una imagen"+(heic||avif?" (es un "+(avif?"AVIF":"HEIC")+" que no se pudo decodificar; si podés, abrila en el celular y mandá una captura de pantalla común)":"")+". Pedí la captura original y subila de nuevo.");
   return out;
 }
-function rotImg(img,deg){const cv=document.createElement("canvas");const W=img.H,H=img.W;cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});
+function rotImg(img,deg){const cv=document.createElement("canvas");const side=deg%180!==0,W=side?img.H:img.W,H=side?img.W:img.H; // 180°: mismas medidas
+  cv.width=W;cv.height=H;const cx=cv.getContext("2d",{willReadFrequently:true});
   cx.translate(W/2,H/2);cx.rotate(deg*Math.PI/180);cx.drawImage(img.cv,-img.W/2,-img.H/2);return{W,H,px:cx.getImageData(0,0,W,H).data,cv}}
 function toCanvas({W,H,px}){const cv=document.createElement("canvas");cv.width=W;cv.height=H;cv.getContext("2d").putImageData(new ImageData(px instanceof Uint8ClampedArray?px:new Uint8ClampedArray(px),W,H),0,0);return cv}
 function thumb(cv,b){const x0=Math.round(cv.width*0.12),sw=cv.width-x0,w=Math.min(sw,520),k=w/sw,h=Math.max(1,Math.round((b.y1-b.y0)*k));const t=document.createElement("canvas");t.width=w;t.height=h;
@@ -694,14 +697,21 @@ async function readCaptureFile(f,box){
   const ocrFn=async(im,{psm,wl})=>{calls++;const w=wl&&!/[a-z]/i.test(wl)?T.eng:T.spa;
     await w.setParameters({tessedit_pageseg_mode:String(psm),tessedit_char_whitelist:wl||"",preserve_interword_spaces:"1"});
     const{data}=await w.recognize(toCanvas(im));const bx=b=>({x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1});
-    if(!first)first={text:data.text||"",good:(data.words||[]).filter(x=>x.confidence>=60&&/[a-záéíóúñ]{3,}/i.test(x.text)).length};
+    if(!first){const ws=(data.words||[]).filter(x=>/[a-záéíóúñ]{3,}/i.test(x.text));first={text:data.text||"",words:ws.length,good:ws.filter(x=>x.confidence>=60).length,hi:ws.filter(x=>x.confidence>=80&&/^[a-záéíóúñ]{3,}[.,:…]*$/i.test(x.text)).length,all:(data.words||[]).length}}
     return{text:data.text,words:(data.words||[]).map(x=>({text:x.text,conf:x.confidence,...bx(x.bbox)})),lines:(data.lines||[]).map(l=>({text:l.text,...bx(l.bbox),words:l.words.map(x=>({text:x.text,conf:x.confidence,...bx(x.bbox)}))}))}};
   let res=await readCapture(img,ocrFn,capDate,t=>step(t+"…"));let txt0=first;
   // ¿vino girada? si no aparece nada, se prueba de costado (las capturas del celular son verticales)
-  let girada=0;
-  if(!res.filter(r=>!r.excl).length&&(img.W>img.H*1.1||(first&&first.good<8))){
-    for(const deg of[90,270]){step("probando la imagen girada…");const im2=rotImg(img,deg);first=null;
-      const r2=await readCapture(im2,ocrFn,capDate,t=>step(t+" (girada)…"));if(r2.filter(r=>!r.excl).length>res.filter(r=>!r.excl).length){res=r2;img=im2;girada=deg;txt0=first||txt0}}}
+  let girada=0;const score=rs=>rs.filter(r=>!r.excl&&r.cents!=null&&r.fecha).length;
+  // ¿vino girada o al revés? si no aparece ninguna fila, o si casi nada del texto se lee claro (derechas: 93-100 %; al revés: ~30 %), se prueban los giros sobre la original
+  const turned=f0=>f0&&f0.words>=8&&f0.good/f0.words<0.6;
+  if(!score(res)||turned(txt0)){
+    const base=img;let best=score(res)?{deg:0,res,img,sc:score(res),good:txt0?txt0.good:0,txt:txt0}:null;
+    for(const deg of base.W>base.H?[270,90]:[180,90,270]){step("probando la imagen girada…");const im2=rotImg(base,deg);first=null;
+      const r2=await readCapture(im2,ocrFn,capDate,t=>step(t+" (girada)…"));const sc=score(r2),good=first?first.good:0;
+      // gana el giro donde el texto se lee de verdad (más palabras claras), siempre que tenga filas con fecha y monto
+      if(sc&&(!best||good>best.good||(good===best.good&&sc>best.sc)))best={deg,res:r2,img:im2,sc,good,txt:first};
+      if(best&&best.good>=25&&best.sc>=2)break}
+    if(best&&best.deg){res=best.res;img=best.img;girada=best.deg;txt0=best.txt||txt0}}
   for(const r of res)r.pic=thumb(img.cv,r.band);
   const allTxt=norm((txt0&&txt0.text)||"");
   const recHits=new Set(allTxt.match(/comprobante|recibiste|enviaste|n[°º*]? ?de (operaci|transacci|comprobante)|id de (la )?(transacci|operaci)|codigo de (identificaci|operaci)|titular de la cuenta|compartir|descargar|coelsa/g)||[]).size;
@@ -712,7 +722,7 @@ async function readCaptureFile(f,box){
   const dud=res.filter(r=>!r.excl&&r.dir!=="sale"&&!r.cut&&r.motivos.length).length,cand=res.filter(r=>!r.excl&&r.dir!=="sale"&&!r.cut).length;
   const calidad=comp?"Esto parece el comprobante de UNA transferencia, no la lista de movimientos. Acá van las capturas de la lista general (la que muestra varias transferencias). Lo que se leyó queda abajo para revisar y no se suma solo; si hay que sumar esta transferencia, confirmala o cargala a mano."
     :sinTexto?"No pude leer texto en esta imagen: está borrosa, muy oscura o no es una captura de la app. Pedí la captura original, tal como sale del celular, y subila de nuevo."
-    :!res.length?"No encontré movimientos en esta captura. Revisá que sea la lista de movimientos de la app, entera y sin recortar."
+    :!score(res)?"No encontré movimientos en esta captura. Revisá que sea la lista de movimientos de la app, entera y sin recortar."
     :(hMed<11||img.W<360)?"Esta captura es muy chica o está borrosa (parece una miniatura o una imagen achicada): no la puedo leer con seguridad. Pedí la captura original, tal como sale del celular, y subila de nuevo. Lo que se leyó queda abajo para revisar, pero no se suma hasta que lo confirmes fila por fila."
     :(cand>=3&&dud/cand>0.4)?"Muchas filas de esta captura salieron dudosas: revisalas una por una contra el recorte antes de liquidar, o pedí una captura más nítida.":"";
   Object.assign(box,{capRes:res,capDate,capDefault:capDate,capFrom:lm&&now-lm<45*86400000?"archivo":"hoy",calidad,mala:/chica o est|comprobante de UNA/.test(calidad),comp,girada,calls,fname:f.name});
@@ -1040,7 +1050,7 @@ function titNote(){const ti=titInfo(),tt=titTyped();
 function capBox(f){
   const box=el("div",{class:"panel stack",style:"background:var(--bg)"});
   if(f.calidad)box.append(el("div",{class:"note "+(f.mala||!f.capRes.length?"x":"w"),text:"⚠ "+f.calidad}));
-  if(f.girada)box.append(el("div",{class:"note w small",text:"La imagen venía girada: se leyó de costado. Revisá las filas contra los recortes."}));
+  if(f.girada)box.append(el("div",{class:"note w small",text:"La imagen venía "+(f.girada===180?"al revés":"girada")+": se dio vuelta para leerla. Revisá las filas contra los recortes."}));
   const inp=el("input",{type:"date",value:isoOf(f.capDate),onchange:e=>{const m=e.target.value.match(/(\d{4})-(\d{2})-(\d{2})/);if(!m)return;f.capDate={y:+m[1],m:+m[2],d:+m[3]};Object.assign(f,buildCapRows(f));render()}});
   box.append(el("div",{class:"row"},el("label",{style:"flex-direction:row;align-items:center;gap:8px"},"¿De qué día es esta captura?",inp),
     el("span",{class:"small muted",text:f.capDate.d===f.capDefault.d&&f.capDate.m===f.capDefault.m&&f.capDate.y===f.capDefault.y?(f.capFrom==="archivo"?"(tomada de la fecha del archivo)":"(se tomó la de hoy)"):"(corregida a mano)"})));
