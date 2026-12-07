@@ -1042,7 +1042,7 @@ function rangoBox(s2,R){const G=S.rango;
     const setTxt=v=>{if(S.rango?.mode!=="bot"||S.rango.txt===v)return;S.rango={mode:"bot",txt:v};render()};
     const inp=el("input",{type:"text","data-k":"rango",value:G.txt||"",placeholder:"/rango 03/12/2026 20:06 04/12/2026 19:53",autocomplete:"off",autocapitalize:"off",autocorrect:"off",spellcheck:"false",enterkeyhint:"done",style:"font-family:var(--f-num)",
       oninput:vivo(setTxt,500),onchange:vivo(setTxt),onkeydown:e=>{if(e.key==="Enter")e.target.blur()}});
-    s2.append(el("label",{},"Pegá o escribí el /rango, igual que en el bot",inp));
+    s2.append(el("label",{},"Pegá o escribí el /rango (misma dinámica que el bot de Telegram, pero mucho más eficiente)",inp));
     // o elegirlo con el calendario, con hora, minutos y segundos (arma el /rango solo)
     const Bp=parseBotRango(G.txt),pv0=G.p0||(Bp&&!Bp.err?Bp.i0:""),pv1=G.p1||(Bp&&!Bp.err?Bp.i1:"");
     const armar=(k,v)=>{const n={...S.rango,[k]:v},q=x=>{const m=String(x||"").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);return m?m[3]+"/"+m[2]+"/"+m[1]+" "+m[4]+":"+m[5]+":"+(m[6]||"00"):null};
