@@ -357,7 +357,15 @@ async function readSheet(f){
   const score=sh=>{const hi=headerRow(sh.rows);const h=(sh.rows[hi]||[]).map(norm);const full=sh.rows.filter(r=>r.some(x=>x!==""&&x!=null)).length;
     return (h.some(x=>/fecha|date|created|timestamp/.test(x))?4:0)+(h.some(x=>/monto|importe|amount|cr[eé]dito|gross|bruto/.test(x))?4:0)+(full>1?1:0)+Math.min(full,1000)/1e4};
   if(!sheets.length)return [];
-  return sheets.reduce((b,x)=>score(x)>score(b)?x:b,sheets[0]).rows;
+  const best=sheets.reduce((b,x)=>score(x)>score(b)?x:b,sheets[0]);
+  // extractos con una hoja por día (01-12, 02-12…): se juntan todas las hojas que tienen los mismos títulos que la principal.
+  // Una fila idéntica que aparece en dos hojas se toma una sola vez.
+  const sig=sh=>{const hi=headerRow(sh.rows);return (sh.rows[hi]||[]).map(norm).join("|")},bs=sig(best);
+  const same=score(best)>=8?sheets.filter(x=>x===best||(sig(x)===bs&&score(x)>=8)):[best];
+  if(same.length<2)return best.rows;
+  const out=best===same[0]?best.rows.slice():same[0].rows.slice(),vistos=new Set(out.slice(headerRow(out)+1).map(r=>JSON.stringify(r)));
+  for(const x of same.slice(1)){const hi=headerRow(x.rows);for(const r of x.rows.slice(hi+1)){if(!r.some(v=>v!==""&&v!=null))continue;const k=JSON.stringify(r);if(vistos.has(k))continue;vistos.add(k);out.push(r)}}
+  out.hojas=same.length;return out;
 }
 
 /* ---------- PDF e imágenes: Claude lee 2 veces y se comparan ---------- */
@@ -795,12 +803,12 @@ async function parseFile(f,walletHint,cuenta,box){
   }
   if(isImg(f)){try{return await readCaptureFile(f,box||{})}catch(e){if(sample&&!/miniatura|vacía|dañada|HEIC|no es una imagen/.test(String(e?.message)))return readVisual(f,walletHint||"billetera");throw e}}
   const rows=await readSheet(f);const det=detect(rows);
-  if(det.kind==="eluter")return parseEluter(rows,det,f.name);
-  if(det.kind==="copter")return parseCopter(rows,det,f.name);
+  if(det.kind==="eluter"){const r=parseEluter(rows,det,f.name);if(rows.hojas>1)r.kind+=" · "+rows.hojas+" hojas juntas";return r}
+  if(det.kind==="copter"){const r=parseCopter(rows,det,f.name);if(rows.hojas>1)r.kind+=" · "+rows.hojas+" hojas juntas";return r}
   let map=(cuenta?.mapeo&&sameHeader(cuenta.mapeo.header,det.h))?cuenta.mapeo:autoMap(rows,det);
   if(!map)map=await mapWithClaude(rows,det);
   if(!map)throw new Error(det.why||"No pude identificar las columnas de fecha y monto en este archivo. Revisá que la primera fila tenga los títulos.");
-  const r=parseGeneric(rows,det,map,f.name);r.map=map;r.titular=detectTitular(rows.slice(0,Math.max(0,det.hi)),rows.slice(det.hi+1),det.h,map);return r;
+  const r=parseGeneric(rows,det,map,f.name);if(rows.hojas>1)r.kind+=" · "+rows.hojas+" hojas juntas";r.map=map;r.titular=detectTitular(rows.slice(0,Math.max(0,det.hi)),rows.slice(det.hi+1),det.h,map);return r;
 }
 async function loadFiles(list){
   if(list.some(isImg))S.modo="capturas";
@@ -859,13 +867,19 @@ function isOwn(r,ti){
   const m=R.filter(x=>T.some(t=>t===x||(x.length>=4&&t.startsWith(x))||(t.length>=4&&x.startsWith(t)))).length;
   return m>=Math.min(3,T.length)&&m>=R.length-1;
 }
-let OWN=[];
+let OWN=[],DUP_N=0;
+// mismo titular: iguales sin tildes ni espacios, uno vacío, o uno cortado (algunas billeteras recortan el nombre)
+const mismoNombre=(a,b)=>{const x=norm(a).replace(/[^a-z]/g,""),y=norm(b).replace(/[^a-z]/g,"");return !x||!y||x===y||(Math.min(x.length,y.length)>=6&&(x.startsWith(y)||y.startsWith(x)))};
 /* ---------- cálculo ---------- */
 // Orden cronológico: fecha y hora; dentro de un mismo momento (o un mismo día sin hora), el orden del archivo.
 const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
 function allRows(){
   const pct=parsePct(S.fee);const map=new Map();
-  for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows)if(!map.has(r.key))map.set(r.key,r);for(const d of (f.dudas||[]))if(d.ok&&!map.has(d.row.key))map.set(d.row.key,d.row)}
+  DUP_N=0;
+  for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(!map.has(r.key))map.set(r.key,r);else if(map.get(r.key).src!==r.src)DUP_N++}for(const d of (f.dudas||[]))if(d.ok&&!map.has(d.row.key))map.set(d.row.key,d.row)}
+  // la misma transferencia en dos extractos distintos (aunque cada uno use otro ID): mismo segundo, mismo monto y mismo titular → una sola vez
+  {const g=new Map();for(const [k,r] of [...map.entries()]){if(r.visual||!r.hasTime)continue;const kk=Math.floor(r.t/1000)+"|"+r.monto,arr=g.get(kk)||[];
+    if(arr.some(p=>p.src!==r.src&&mismoNombre(p.nombre,r.nombre))){map.delete(k);DUP_N++;continue}arr.push(r);g.set(kk,arr)}}
   // una captura que repite una transferencia que ya está en un extracto no se cuenta dos veces (mismo día y monto; misma hora si las dos la tienen)
   {const pool=new Map();for(const r of map.values())if(!r.visual){const k=dTxt(r.t)+"|"+r.monto;(pool.get(k)||pool.set(k,[]).get(k)).push(r)}
     for(const [k,r] of [...map.entries()]){if(!r.visual)continue;const arr=pool.get(dTxt(r.t)+"|"+r.monto);if(!arr||!arr.length)continue;
@@ -1086,6 +1100,7 @@ function renderMain(){
     cap?el("div",{class:"note i small",text:"Capturas: subí la lista de movimientos de la app, enteras y tal como salen del celular (no miniaturas ni recortes). Si son varias, que se superpongan un poco: se juntan sin repetir. Revisá la fecha de cada captura si dice «Hoy» o «Ayer»."}):null,
     dropZone(cap?"Subí las capturas":"Subí el extracto",cap?"Cualquier imagen: JPG, PNG, HEIC del iPhone, WebP, etc. Podés subir varias juntas. Solo cuentan las transferencias entrantes.":"Excel, CSV o PDF bajado de la billetera o el banco. Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes.",cap?"image/*,.heic,.heif,.tif,.tiff,.avif,.webp":".csv,.tsv,.txt,.xlsx,.xls,.pdf"));
   if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.capRes)fl.append(capBox(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl)}
+  if(DUP_N)s1.append(el("div",{class:"note o small",text:"Se juntaron los archivos sin repetir: "+(DUP_N===1?"1 transferencia aparecía":DUP_N+" transferencias aparecían")+" en más de un archivo y se cont"+(DUP_N===1?"ó":"aron")+" una sola vez."}));
   if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
   s1.append(manualBox());w.append(s1);
   // 2 · última de la liquidación anterior
