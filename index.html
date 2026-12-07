@@ -954,6 +954,15 @@ const corteTxt=R=>R.rango?(R.rango.mode==="bot"?"Rango como en el bot: "+R.bot.c
   :"Última de la liquidación anterior (no incluida): "+(R.cut?txLine(R.cut).textContent:"ninguna, primera liquidación");
 const botChk=()=>el("label",{style:"flex-direction:row;align-items:center;gap:8px;color:var(--ink)"},el("input",{type:"checkbox",checked:S.rango?.mode==="bot",onchange:e=>{S.rango=e.target.checked?{mode:"bot",txt:""}:null;S.picker=null;S.pickQ="";render()}}),"Usar el /rango del bot (el mismo que pedís en Telegram)");
 const lnk=(text,onclick)=>el("button",{class:"lnk",type:"button",text,onclick});
+// Chrome dispara "change" con cada dígito del año (0002, 0020, 0202…): solo se toma la fecha cuando el año está completo
+const anioOk=v=>{const m=/^(\d{4})-/.exec(v||"");return !!m&&+m[1]>=2000};
+// Campo de fecha que no se redibuja mientras se escribe: con el calendario aplica al toque; tecleando, aplica al terminar el año, con Enter o al salir del campo
+function fechaIn(attrs,commit){let tec=false,last=attrs.value||"";const yr=v=>(v||"").slice(0,4);
+  const go=v=>{if(!anioOk(v)||v===last)return;last=v;commit(v)};
+  const i=el("input",{...attrs,onkeydown:e=>{tec=true;if(e.key==="Enter")i.blur()},
+    onchange:()=>{const v=i.value;if(!anioOk(v))return;if(tec&&document.activeElement===i&&yr(v)===yr(last))return;go(v)},
+    onblur:()=>{if(tec)go(i.value);tec=false}});
+  return i}
 function rangoBox(s2,R){const G=S.rango;
   if(G.mode==="bot"){s2.append(botChk());
     const inp=el("input",{type:"text",value:G.txt||"",placeholder:"/rango 03/12/2026 20:06 04/12/2026 19:53",style:"font-family:var(--mono,monospace)",onchange:e=>{S.rango={mode:"bot",txt:e.target.value};render()},onkeydown:e=>{if(e.key==="Enter")e.target.blur()}});
@@ -964,7 +973,7 @@ function rangoBox(s2,R){const G=S.rango;
     else if(R.botErr)s2.append(el("div",{class:"note x",text:R.botErr==="bad"?"No entendí el rango. Escribilo como en el bot: «/rango 03/12/2026 20:06 04/12/2026 19:53» (con hora) o «/rango 03/12/2026 04/12/2026» (días completos, de 00:00:00 a 23:59:59).":R.botErr}));
     else s2.append(el("div",{class:"small muted",text:"Con hora: /rango 03/12/2026 20:06 04/12/2026 19:53 · Días completos: /rango 03/12/2026 04/12/2026 (de 00:00:00 a 23:59:59)."}))}
   else if(G.mode==="dia"){const ds=R.rows.map(r=>r.t);const iso=t=>{const [d,m,y]=dTxt(t).split("/");return y+"-"+m+"-"+d};
-    s2.append(el("label",{style:"max-width:280px"},"¿De qué día? (de 00:00:00 a 23:59:59, hora Argentina)",el("input",{type:"date",value:G.dia||"",min:ds.length?iso(Math.min(...ds)):"",max:ds.length?iso(Math.max(...ds)):"",onchange:e=>{S.rango={mode:"dia",dia:e.target.value};S.picker=null;S.pickQ="";render()}})));
+    s2.append(el("label",{style:"max-width:280px"},"¿De qué día? (de 00:00:00 a 23:59:59, hora Argentina)",fechaIn({type:"date",value:G.dia||"",min:ds.length?iso(Math.min(...ds)):"",max:ds.length?iso(Math.max(...ds)):""},v=>{S.rango={mode:"dia",dia:v};S.picker=null;S.pickQ="";render()})));
     if(R.dayRows){const day=R.dayRows,set=(k,v)=>{S.rango={...S.rango,[k]:v};S.picker=null;S.pickQ="";render()};
       const chosen=(lab,r,pk,k)=>el("div",{class:"note o"},el("b",{text:lab}),txLine(r)," ",el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>{S.picker=pk;render()}})," ",el("button",{class:"b small",type:"button",text:"Quitar",onclick:()=>set(k,null)}));
       if(R.afterR&&S.picker!=="after")s2.append(chosen("Después de (esta no va): ",R.afterR,"after","after"));
@@ -1072,7 +1081,7 @@ function renderMain(){
   if(!R.rows.length||R.need){s3.append(el("div",{class:"empty",text:R.rows.length?(!S.rango?"Elegí arriba la última transferencia de la liquidación anterior.":S.rango.mode==="bot"?"Escribí arriba el /rango.":S.rango.mode==="dia"?"Elegí arriba el día.":"Elegí arriba la primera y la última transferencia."):OWN.length?"No hay nada para liquidar: todo lo que entró es del propio titular.":"Subí un extracto para ver la liquidación."}));w.append(s3);if(S.files.length||S.mans.length)w.append(resetRow());window.scrollTo(0,keepScroll);return}
   if(!S.rango)s3.append(el("div",{class:"row"},el("label",{},"Hasta",el("select",{onchange:e=>{S.hasta={mode:e.target.value};if(e.target.value==="key")S.picker="end";render()}},
       ...[["all","Todo lo cargado (hasta ahora)"],["time","Una fecha y hora"],["key","Una transferencia (incluida)"]].map(([v,t])=>el("option",{value:v,selected:S.hasta.mode===v,text:t})))),
-    S.hasta.mode==="time"?el("label",{},"Fecha y hora (Argentina)",el("input",{type:"datetime-local",step:"1",value:S.hasta.tTxt||"",onchange:e=>{const v=e.target.value,m=v.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);S.hasta={mode:"time",tTxt:v,t:m?wallToEpoch(+m[1],+m[2],+m[3],+m[4],+m[5],+(m[6]||0),ART_OFF)+(m[6]!=null?999:59999):null};render()}})):null,
+    S.hasta.mode==="time"?el("label",{},"Fecha y hora (Argentina)",fechaIn({type:"datetime-local",step:"1",value:S.hasta.tTxt||""},v=>{const m=v.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);S.hasta={mode:"time",tTxt:v,t:m?wallToEpoch(+m[1],+m[2],+m[3],+m[4],+m[5],+(m[6]||0),ART_OFF)+(m[6]!=null?999:59999):null};render()})):null,
     S.hasta.mode==="key"?el("button",{class:"b",type:"button",text:S.hasta.key?"Cambiar":"Elegir",onclick:()=>{S.picker=S.picker==="end"?null:"end";render()}}):null));
   if(!S.rango&&S.hasta.mode==="time"&&S.hasta.t!=null)s3.append(el("div",{class:"small",text:"Entra todo hasta el "+dTxt(S.hasta.t)+" a las "+hTxt(S.hasta.t)+" inclusive (hora Argentina)."}));
   if(!S.rango&&S.hasta.mode==="key"&&S.hasta.key)s3.append(el("div",{class:"small"},"Hasta: ",txLine(R.rows.find(r=>r.key===S.hasta.key))));
@@ -1135,7 +1144,7 @@ function capBox(f){
   const box=el("div",{class:"panel stack",style:"background:var(--bg)"});
   if(f.calidad)box.append(el("div",{class:"note "+(f.mala||!f.capRes.length?"x":"w"),text:"⚠ "+f.calidad}));
   if(f.girada)box.append(el("div",{class:"note w small",text:"La imagen venía "+(f.girada===180?"al revés":"girada")+": se dio vuelta para leerla. Revisá las filas contra los recortes."}));
-  const inp=el("input",{type:"date",value:isoOf(f.capDate),onchange:e=>{const m=e.target.value.match(/(\d{4})-(\d{2})-(\d{2})/);if(!m)return;f.capDate={y:+m[1],m:+m[2],d:+m[3]};Object.assign(f,buildCapRows(f));render()}});
+  const inp=fechaIn({type:"date",value:isoOf(f.capDate)},v=>{const m=v.match(/(\d{4})-(\d{2})-(\d{2})/);if(!m)return;f.capDate={y:+m[1],m:+m[2],d:+m[3]};Object.assign(f,buildCapRows(f));render()});
   box.append(el("div",{class:"row"},el("label",{style:"flex-direction:row;align-items:center;gap:8px"},"¿De qué día es esta captura?",inp),
     el("span",{class:"small muted",text:f.capDate.d===f.capDefault.d&&f.capDate.m===f.capDefault.m&&f.capDate.y===f.capDefault.y?(f.capFrom==="archivo"?"(tomada de la fecha del archivo)":"(se tomó la de hoy)"):"(corregida a mano)"})));
   if(f.capRel)box.append(el("div",{class:"note w small",text:"⚠ Esta captura dice "+f.capRelTxt+": esas filas se fecharon tomando que la captura es del "+fmtD(f.capDate)+". Si la sacaron otro día, corregí la fecha acá arriba y se recalcula."}));
