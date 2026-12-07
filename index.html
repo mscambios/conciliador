@@ -1040,7 +1040,7 @@ function diasRow(R,G){const ds=R.rows.map(r=>r.t),mn=ds.length?ymdOf(Math.min(..
 function rangoBox(s2,R){const G=S.rango;
   if(G.mode==="bot"){
     const setTxt=v=>{if(S.rango?.mode!=="bot"||S.rango.txt===v)return;S.rango={mode:"bot",txt:v};render()};
-    const inp=el("input",{type:"text","data-k":"rango",value:G.txt||"",placeholder:"/rango 03/12/2026 20:06 04/12/2026 19:53",autocomplete:"off",autocapitalize:"off",autocorrect:"off",spellcheck:"false",enterkeyhint:"done",style:"font-family:var(--f-num)",
+    const inp=el("input",{type:"text","data-k":"rango",value:G.txt||"",placeholder:"/rango 03/12/2026 20:06:00 04/12/2026 19:53:59",autocomplete:"off",autocapitalize:"off",autocorrect:"off",spellcheck:"false",enterkeyhint:"done",style:"font-family:var(--f-num)",
       oninput:vivo(setTxt,500),onchange:vivo(setTxt),onkeydown:e=>{if(e.key==="Enter")e.target.blur()}});
     s2.append(el("label",{},"Pegá o escribí el /rango (misma dinámica que el bot de Telegram, pero mucho más eficiente)",inp));
     // o elegirlo con el calendario, con hora, minutos y segundos (arma el /rango solo)
