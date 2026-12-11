@@ -105,6 +105,11 @@ details summary{cursor:pointer;font-weight:600}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 .foot{text-align:center;color:var(--muted);font-size:12px;padding:6px 16px 28px}
 .wrap.one{grid-template-columns:minmax(0,1fr);max-width:1100px}
+.vid{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg);gap:8px}
+.vid b{font-size:13px}
+.vid a{color:var(--accent)}
+.vidf{position:relative;width:100%;max-width:720px;aspect-ratio:1108/831;border-radius:8px;overflow:hidden;background:#000}
+.vidf iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 /* modos del paso 2 */
 .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px}
 .tab{font:inherit;font-weight:600;border:0;border-radius:7px;padding:9px 8px;background:none;color:var(--muted);cursor:pointer;touch-action:manipulation}
@@ -237,7 +242,7 @@ function parseDateTime(dv,hv,offH,mdy){
 
 /* ---------- estado (vive solo en esta pestaña; no se guarda nada en ningún lado) ---------- */
 let sample=null,dl=null;
-const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:""};
+const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:"",solape:{}};
 /* ---------- modo claro / oscuro ---------- */
 const TK="ms-conciliador-tema";
 function curTheme(){const t=document.documentElement.dataset.theme;return t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}
@@ -551,7 +556,9 @@ function readAmt(t){ // texto leído → {cents,sign} si tiene formato argentino
 }
 function readDT(t){ // fechas y horas dentro de un texto
   const s=String(t||"");const out={};
-  let m=s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);if(m&&+m[1]>=1&&+m[1]<=31&&+m[2]>=1&&+m[2]<=12)out.d=[+m[1],+m[2],m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):null];
+  let m=s.match(/\b(20\d{2})[-.\/](\d{1,2})[-.\/](\d{1,2})\b/); // año primero: 2026-12-07 (Eluter)
+  if(m&&+m[3]>=1&&+m[3]<=31&&+m[2]>=1&&+m[2]<=12)out.d=[+m[3],+m[2],+m[1]];
+  else m=s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);if(!out.d&&m&&+m[1]>=1&&+m[1]<=31&&+m[2]>=1&&+m[2]<=12)out.d=[+m[1],+m[2],m[3]?(+m[3]<100?2000+ +m[3]:+m[3]):null];
   m=s.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);if(m&&!(out.d&&s.indexOf(m[0])<s.indexOf("/")&&false))out.h=[+m[1],+m[2]];
   return out;
 }
@@ -579,7 +586,10 @@ async function readCapture(img,ocrFn,today,onStep){
   const boxes=[];
   for(const w of am){const hh=w.y1-w.y0;const b=boxes.find(b=>Math.abs(yc(b)-yc(w))<Math.max(hh,b.y1-b.y0)*0.6&&w.x0<b.x1+hh*3&&w.x1>b.x0-hh*3);
     if(b){b.x0=Math.min(b.x0,w.x0);b.x1=Math.max(b.x1,w.x1);b.y0=Math.min(b.y0,w.y0);b.y1=Math.max(b.y1,w.y1);b.t.push(w.text)}else boxes.push({x0:w.x0,x1:w.x1,y0:w.y0,y1:w.y1,t:[w.text]})}
-  const ent=boxes.filter(b=>b.t.some(t=>/\d/.test(t))).sort((a,b)=>yc(a)-yc(b));
+  // Eluter y otras ponen abajo de cada movimiento el mismo monto en dólares («+76,12 USD»): esa cifra no es otro movimiento
+  const FXW=words.filter(w=>/^(usd|usdt|usdc|u\$s|us\$|dai|btc|eth)[.:]?$/i.test(w.text.trim()));
+  const enOtraMoneda=b=>{const h=b.y1-b.y0;return FXW.some(w=>Math.abs(yc(w)-yc(b))<h*0.7&&w.x0<b.x1+h*2.5&&w.x1>b.x0-h*2.5)};
+  const ent=boxes.filter(b=>b.t.some(t=>/\d/.test(t))&&!enOtraMoneda(b)).sort((a,b)=>yc(a)-yc(b));
   // borde izquierdo del texto (para sacar íconos y avatares)
   const starts=lines.map(l=>l.words.find(w=>/[a-záéíóúñ]{3,}/i.test(w.text)&&w.conf>70)).filter(Boolean).map(w=>w.x0).sort((a,b)=>a-b);
   const textLeft=starts.length?starts[Math.floor(starts.length*0.2)]:W*0.15;
@@ -628,7 +638,7 @@ async function readCapture(img,ocrFn,today,onStep){
     const zones=[{x0:Math.max(0,textLeft-6),y0:e.y1-hh*0.2,x1:e.x0-4,y1:band.y1},{x0:e.x0-hh*1.5,y0:e.y1-hh*0.1,x1:W,y1:band.y1},{x0:Math.max(0,textLeft-6),y0:band.y0,x1:e.x0-4,y1:e.y0+hh*0.2},{x0:Math.max(0,textLeft-6),y0:band.y0,x1:W,y1:band.y1}];
     const dReads=[],hReads=[];
     for(const z of zones){if(z.y1-z.y0<4||z.x1-z.x0<10)continue;
-      for(const [k,mode,wl] of [[3,"c",null],[3,"c","0123456789/:"],[4,140,"0123456789/:"],[4,"c","0123456789/:"],[5,110,"0123456789/:"]]){const r=await ocrFn(cropImg(G,z.x0,z.y0,z.x1,z.y1,k,mode),{psm:6,wl});
+      for(const [k,mode,wl] of [[3,"c",null],[3,"c","0123456789/:-"],[4,140,"0123456789/:-"],[4,"c","0123456789/:-"],[5,110,"0123456789/:-"]]){const r=await ocrFn(cropImg(G,z.x0,z.y0,z.x1,z.y1,k,mode),{psm:6,wl});
         const tx=r.text??r.lines.map(l=>l.text).join(" ");const dt=readDT(tx);if(dt.d)dReads.push(dt.d);if(dt.h)hReads.push(dt.h)}
       if(dReads.length>=3)break}
     const vd=vote(dReads,d=>d.slice(0,2).join("/")+"/"+(d[2]||"")),vh=vote(hReads,h=>h.join(":"));
@@ -785,7 +795,7 @@ function capFecha(r,cd){ // fecha de la fila según la fecha de la captura (para
   return r.fecha;
 }
 function buildCapRows(box){
-  const res=box.capRes,cd=box.capDate;const rows=[],dudas=[],revision=[];let skipped=0,cortadas=0;const occ={};
+  const res=box.capRes,cd=box.capDate;const rows=[],dudas=[],revision=[];let skipped=0,cortadas=0;const occ={};const capSeq=[];
   box.capRel=res.some(r=>r.rel!=null&&!r.excl&&r.dir!=="sale");box.capRelTxt=[...new Set(res.filter(r=>r.rel!=null).map(r=>r.rel===0?"«Hoy»":"«Ayer»"))].join(" y ");
   box.capYInf=res.some(r=>r.yInf&&!r.excl&&r.dir!=="sale");
   const prev=new Map((box.dudas||[]).filter(d=>d.row).map(d=>[d.row.key,d]));
@@ -793,15 +803,16 @@ function buildCapRows(box){
     const F=capFecha(r,cd);const fe=F?String(F[0]).padStart(2,"0")+"/"+String(F[1]).padStart(2,"0")+"/"+F[2]:"";
     const ho=r.hora?String(r.hora[0]).padStart(2,"0")+":"+String(r.hora[1]).padStart(2,"0"):null;
     const dt=fe?parseDateTime(fe,ho,ART_OFF):null;
+    capSeq[i]=r.cut?null:(!fe||r.cents==null)?"?":{k:fe+"|"+(ho||"")+"|"+(r.excl?"x":r.dir)+"|"+Math.abs(r.cents),n:norm(r.nombre).replace(/[^a-z]/g,""),h:!!ho};
     const est=r.excl?"no es transferencia":r.dir==="sale"?"sale (no cuenta)":r.cut?"cortada: subí la captura que sigue":!dt||r.cents==null?"no se pudo leer":(r.motivos.length||box.mala)?"para revisar":"sumada";
     const rv={pic:r.pic,fe,ho,nombre:r.nombre,cents:r.cents,dir:r.dir,est,motivos:r.motivos,rel:r.rel,cuit:r.cuit,own:r.own};revision.push(rv);
     if(r.excl||r.dir==="sale"){skipped++;return}
     if(r.cut){cortadas++;return}
     if(!dt||r.cents==null){dudas.push({de:"no se pudo leer la fecha o el monto: sumala a mano",row:null,pic:r.pic});return}
     const base=fe+"|"+(ho||"")+"|"+r.cents+"|"+norm(r.nombre).replace(/[^a-z]/g,"").slice(0,8);occ[base]=(occ[base]||0)+1;
-    const row={key:"k:"+base+"#"+occ[base],id:"",t:dt.t,hasTime:dt.hasTime,seq:res.length-i,monto:Math.abs(r.cents),feeFile:null,nombre:r.nombre,cuit:r.cuit||"",own:!!r.own,src:box.fname+" (captura)",visual:true,rv};
+    const row={key:"k:"+box.uid+":"+base+"#"+occ[base],capUid:box.uid,capIdx:i,id:"",t:dt.t,hasTime:dt.hasTime,seq:res.length-i,monto:Math.abs(r.cents),feeFile:null,nombre:r.nombre,cuit:r.cuit||"",own:!!r.own,src:box.fname+" (captura)",visual:true,rv};
     if(r.motivos.length||box.mala){const o=prev.get(row.key);dudas.push({de:box.comp?"es un comprobante suelto: confirmala solo si esta transferencia no está en otra captura o extracto":box.mala?"captura chica o borrosa: confirmá mirando el recorte"+(r.motivos.length?" ("+r.motivos.join(", ")+")":""):r.motivos.join(", "),row,pic:r.pic,ok:o?.ok,no:o?.no})}else rows.push(row)});
-  return{rows,skipped,dudas,revision,cortadas,kind:"Captura leída en tu navegador ("+box.calls+" lecturas)",dudasTitle:"Filas de la captura para revisar ("+dudas.length+"). Mirá el recorte y confirmá:"};
+  return{rows,skipped,dudas,revision,cortadas,capSeq,kind:"Captura leída en tu navegador ("+box.calls+" lecturas)",dudasTitle:"Filas de la captura para revisar ("+dudas.length+"). Mirá el recorte y confirmá:"};
 }
 
 /* ---------- carga de archivos ---------- */
@@ -847,7 +858,9 @@ async function parseFile(f,walletHint,cuenta,box){
   if(!map)throw new Error(det.why||"No pude identificar las columnas de fecha y monto en este archivo. Revisá que la primera fila tenga los títulos.");
   const r=parseGeneric(rows,det,map,f.name);if(rows.hojas>1)r.kind+=" · "+rows.hojas+" hojas juntas";r.map=map;r.titular=detectTitular(rows.slice(0,Math.max(0,det.hi)),rows.slice(det.hi+1),det.h,map);return r;
 }
-async function loadFiles(list){
+async function loadFiles(list0){
+  // se copian a memoria apenas se eligen: en Android el permiso para leer un archivo vence al rato, y las capturas se leen de a una (tarda)
+  const list=await Promise.all([...list0].map(async f=>{if(f.size>60*1024*1024)return f;try{const b=await f.arrayBuffer();return new File([b],f.name,{type:f.type,lastModified:f.lastModified})}catch(e){return f}}));
   if(list.some(isImg))S.modo="capturas";
   for(const f of list){
     if(S.files.some(x=>x.name===f.name&&x.size===f.size&&x.status!=="error")){S.files.push({uid:++S.mSeq,name:f.name,size:f.size,status:"error",rows:[],err:"Este archivo ya estaba subido (mismo nombre y tamaño): no se carga dos veces."});render();continue}
@@ -857,7 +870,8 @@ async function loadFiles(list){
       const r=await parseFile(f,walletName(),null,box);Object.assign(box,r,{status:"ok"});
       const fn=norm(f.name).replace(/[^a-z]/g,"");const byName=WALLETS.find(([v,n])=>v!=="otra"&&fn.includes(norm(n).replace(/[^a-z]/g,"")));
       if(S.files.filter(x=>x.status==="ok").length===1&&(r.wallet||byName))S.billetera=r.wallet||byName[0];
-    }catch(err){box.status="error";box.err=String(err?.message||err?.code||err)}
+    }catch(err){box.status="error";const m=String(err?.message||err?.code||err);
+      box.err=/could not be read|NotReadable|permission problems|NotFoundError|requested file/i.test(m)?"El celular no dejó leer este archivo (pasa en Android cuando se elige desde Google Fotos o pasó un rato). Tocá «Quitar» y subilo de nuevo, mejor desde Galería o Archivos.":m}
     render();
   }
 }
@@ -904,7 +918,19 @@ function isOwn(r,ti){
   const m=R.filter(x=>T.some(t=>t===x||(x.length>=4&&t.startsWith(x))||(t.length>=4&&x.startsWith(t)))).length;
   return m>=Math.min(3,T.length)&&m>=R.length-1;
 }
-let OWN=[],DUP_N=0;
+let OWN=[],DUP_N=0,SOL=[];
+// Dos capturas de la misma lista se pisan en un tramo seguido: el final de una es el principio de la otra (o una está entera dentro de la otra).
+// Devuelve ese tramo como pares [fila de a, fila de b]. «seguro»: coinciden 2 filas o más, o una con hora. Una sola fila sin hora queda para que la persona decida.
+function solape(a0,b0){
+  const A=a0.map((t,i)=>({t,i})).filter(x=>x.t),B=b0.map((t,i)=>({t,i})).filter(x=>x.t);const n=A.length,m=B.length;if(!n||!m)return null;
+  const eq=(x,y)=>x==="?"||y==="?"||(x.k===y.k&&mismoNombre(x.n,y.n));let best=null;
+  const prueba=(ai,bi,len)=>{let real=0,hora=0;for(let t=0;t<len;t++){const x=A[ai+t].t,y=B[bi+t].t;if(!eq(x,y))return;if(x!=="?"&&y!=="?"){real++;if(x.h&&y.h)hora++}}
+    if(!real)return;const seguro=real>=2||hora>=1,sc=(seguro?1e6:0)+len;if(best&&best.sc>=sc)return;
+    best={sc,seguro,pairs:Array.from({length:len},(_,t)=>[A[ai+t].i,B[bi+t].i])}};
+  if(m<=n){for(let p=0;p+m<=n;p++)prueba(p,0,m)}else{for(let p=0;p+n<=m;p++)prueba(0,p,n)}
+  for(let k=Math.min(n,m)-1;k>=1;k--){prueba(n-k,0,k);prueba(0,m-k,k)}
+  return best;
+}
 // mismo titular: iguales sin tildes ni espacios, uno vacío, o uno cortado (algunas billeteras recortan el nombre)
 const mismoNombre=(a,b)=>{const x=norm(a).replace(/[^a-z]/g,""),y=norm(b).replace(/[^a-z]/g,"");return !x||!y||x===y||(Math.min(x.length,y.length)>=6&&(x.startsWith(y)||y.startsWith(x)))};
 /* ---------- cálculo ---------- */
@@ -913,13 +939,22 @@ const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
 const RID=new WeakMap();let ridN=0;const rid=o=>{if(!o)return 0;if(!RID.has(o))RID.set(o,++ridN);return RID.get(o)};
 let AR_SIG=null,AR_VAL=null;
 function allRows(){
-  const sig=S.files.map(f=>f.uid+":"+f.status+":"+rid(f.rows)+":"+(f.dudas||[]).map(d=>(d.ok?1:0)+(d.no?2:0)).join("")).join("|")+"#"+S.mans.map(m=>m.key).join(",")+"#"+S.fee+"#"+JSON.stringify(titInfo());
+  const sig=S.files.map(f=>f.uid+":"+f.status+":"+rid(f.rows)+":"+(f.dudas||[]).map(d=>(d.ok?1:0)+(d.no?2:0)).join("")).join("|")+"#"+S.mans.map(m=>m.key).join(",")+"#"+S.fee+"#"+JSON.stringify(titInfo())+"#"+JSON.stringify(S.solape||{});
   if(sig===AR_SIG&&AR_VAL)return AR_VAL;
   const v=allRows0();AR_SIG=sig;AR_VAL=v;return v}
 function allRows0(){
   const pct=parsePct(S.fee);const map=new Map();
   DUP_N=0;
   for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(!map.has(r.key))map.set(r.key,r);else if(map.get(r.key).src!==r.src)DUP_N++}for(const d of (f.dudas||[]))if(d.ok&&!map.has(d.row.key))map.set(d.row.key,d.row)}
+  // capturas que se pisan: solo se cuenta una vez el tramo repetido; montos iguales sueltos (sin hora ni nombre) son transferencias distintas
+  SOL=[];
+  {const caps=S.files.filter(f=>f.status==="ok"&&f.capSeq);const pos=new Map();for(const r of map.values())if(r.capUid!=null)pos.set(r.capUid+"#"+r.capIdx,r);
+    const drop=new Set(),dud=new Map();
+    for(let j=1;j<caps.length;j++)for(let i=0;i<j;i++){const s=solape(caps[i].capSeq,caps[j].capSeq);if(!s)continue;
+      for(const[ia,ib]of s.pairs){const rb=pos.get(caps[j].uid+"#"+ib);if(!rb)continue;
+        if(s.seguro)drop.add(rb.key);else if(!dud.has(rb.key))dud.set(rb.key,{key:rb.key,b:rb,a:pos.get(caps[i].uid+"#"+ia)||null,fa:caps[i].name,fb:caps[j].name})}}
+    for(const k of drop)if(map.delete(k))DUP_N++;
+    for(const s of dud.values()){if(drop.has(s.key))continue;SOL.push(s);const v=(S.solape||{})[s.key];if(v!=="otra"&&map.delete(s.key)&&v==="misma")DUP_N++}}
   // la misma transferencia en dos extractos distintos (aunque cada uno use otro ID): mismo segundo, mismo monto y mismo titular → una sola vez
   {const g=new Map();for(const [k,r] of [...map.entries()]){if(r.visual||!r.hasTime)continue;const kk=Math.floor(r.t/1000)+"|"+r.monto,arr=g.get(kk)||[];
     if(arr.some(p=>p.src!==r.src&&mismoNombre(p.nombre,r.nombre))){map.delete(k);DUP_N++;continue}arr.push(r);g.set(kk,arr)}}
@@ -1119,34 +1154,50 @@ function badBox(f){const d=el("details",{class:"small"},el("summary",{text:"⚠ 
   d.append(ul,el("div",{class:"muted",text:"Si alguna es una transferencia de verdad, sumala a mano abajo («Sumar una transferencia a mano»)."}));return d}
 const isPdfName=n=>/\.pdf$/i.test(n),isImgName=n=>IMG_EXT.test(n);
 // Redibuja todo, pero si estás escribiendo en un campo, ese campo queda en su lugar (no se cierra el teclado del celular ni se pierde lo escrito)
+// Redibuja todo, pero deja en su lugar (sin sacarlos de la página) el campo donde estás escribiendo y los videos:
+// así no se cierra el teclado del celular, no se pierde lo escrito y el video no se reinicia
 function render(){try{
   const work=$("#work"),y=window.scrollY,ae=document.activeElement;
   const k=ae&&ae!==document.body&&work.contains(ae)&&ae.dataset&&ae.dataset.k&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)&&!/^(checkbox|radio|file|date|datetime-local|time)$/.test(ae.type)?ae.dataset.k:null;
   const tmp=document.createElement("div");renderMain(tmp);
-  const nn=k?tmp.querySelector('[data-k="'+k+'"]'):null;
-  if(!(nn&&keepSwap(work,tmp,ae,nn)))work.replaceChildren(...tmp.childNodes);
+  const pairs=[];
+  if(k){const nn=tmp.querySelector('[data-k="'+k+'"]');if(nn)pairs.push([ae,nn])}
+  for(const f of work.querySelectorAll("iframe[data-k]")){const nn=tmp.querySelector('iframe[data-k="'+f.dataset.k+'"]');if(nn)pairs.push([f,nn])}
+  if(!(pairs.length&&keepMany(work,tmp,pairs)))work.replaceChildren(...tmp.childNodes);
   updateAges();if(Math.abs(window.scrollY-y)>1)window.scrollTo(0,y);
 }catch(e){showCrash(e)}}
-function keepSwap(oR,nR,oN,nN){const ch=(n,r)=>{const a=[];while(n&&n!==r){a.unshift(n);n=n.parentNode}return n===r?a:null};
-  const oc=ch(oN,oR),nc=ch(nN,nR);if(!oc||!nc||oc.length!==nc.length)return false;
-  for(let i=0;i<oc.length;i++){if(oc[i].tagName!==nc[i].tagName)return false}
-  let oP=oR,nP=nR;
-  for(let i=0;i<oc.length;i++){const oC=oc[i],nC=nc[i],kids=[...nP.childNodes],j=kids.indexOf(nC);
-    for(const x of [...oP.childNodes])if(x!==oC)x.remove();
-    oC.before(...kids.slice(0,j));oC.after(...kids.slice(j+1));
-    for(const a of [...oC.attributes])if(!nC.hasAttribute(a.name)&&a.name!=="value")oC.removeAttribute(a.name);
-    for(const a of [...nC.attributes])if(a.name!=="value"&&oC.getAttribute(a.name)!==a.value)oC.setAttribute(a.name,a.value);
-    oP=oC;nP=nC}
-  return true}
+function keepMany(oR,nR,pairs){
+  const ch=(n,r)=>{const a=[];while(n&&n!==r){a.unshift(n);n=n.parentNode}return n===r?a:null};
+  const o2n=new Map(),n2o=new Map(),leaf=new Set();
+  for(const [oN,nN] of pairs){const oc=ch(oN,oR),nc=ch(nN,nR);if(!oc||!nc||oc.length!==nc.length)return false;
+    for(let i=0;i<oc.length;i++){if(oc[i].tagName!==nc[i].tagName)return false;
+      if(o2n.has(oc[i])&&o2n.get(oc[i])!==nc[i])return false;if(n2o.has(nc[i])&&n2o.get(nc[i])!==oc[i])return false;o2n.set(oc[i],nc[i]);n2o.set(nc[i],oc[i])}
+    leaf.add(oN)}
+  // que los que se quedan mantengan el mismo orden entre hermanos (si no, se redibuja todo normal)
+  const okOrder=(oP,nP)=>{const a=[...oP.childNodes].filter(x=>o2n.has(x)),b=[...nP.childNodes].filter(x=>n2o.has(x)).map(x=>n2o.get(x));return a.length===b.length&&a.every((x,i)=>x===b[i])};
+  const check=(oP,nP)=>{if(!okOrder(oP,nP))return false;for(const x of oP.childNodes)if(o2n.has(x)&&!leaf.has(x)&&!check(x,o2n.get(x)))return false;return true};
+  if(!check(oR,nR))return false;
+  const sync=(oP,nP)=>{const list=[...nP.childNodes].map(x=>n2o.get(x)||x);
+    for(const x of [...oP.childNodes])if(!o2n.has(x))x.remove();
+    let ref=oP.firstChild;for(const it of list){if(o2n.has(it)){ref=it.nextSibling}else oP.insertBefore(it,ref)}
+    for(const x of list)if(o2n.has(x)){const nC=o2n.get(x);
+      for(const a of [...x.attributes])if(!nC.hasAttribute(a.name)&&a.name!=="value")x.removeAttribute(a.name);
+      for(const a of [...nC.attributes])if(a.name!=="value"&&a.name!=="src"&&x.getAttribute(a.name)!==a.value)x.setAttribute(a.name,a.value);
+      if(!leaf.has(x))sync(x,nC)}};
+  sync(oR,nR);return true}
 // escribir y que calcule solo (sin tener que salir del campo), con una pausa corta para no recalcular en cada letra
 const vivo=(fn,ms=450)=>{let tm=0;return e=>{const v=e.target.value;clearTimeout(tm);tm=setTimeout(()=>fn(v),e.type==="change"?0:ms)}};
-function resetRow(){return el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,ask:false});render()}else{S.ask=true;render()}}}),
+function resetRow(){return el("div",{class:"row",style:"justify-content:flex-end"},el("button",{class:"b d",type:"button",text:"Empezar una liquidación nueva (borra lo cargado)",onclick:()=>{if(S.ask){Object.assign(S,{files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,ask:false,solape:{}});render()}else{S.ask=true;render()}}}),
     S.ask?el("span",{class:"small",text:"Tocá de nuevo para confirmar."}):null)}
 function showCrash(e){let b=document.getElementById("crash");if(!b){b=el("div",{id:"crash",class:"note x",style:"position:sticky;top:0;z-index:50;margin:8px"});document.body.prepend(b)}
   b.textContent="";b.append(el("b",{text:"Algo falló en la página: "}),String(e?.message||e).slice(0,200)+". Lo que cargaste sigue acá; si la pantalla quedó rara, tocá «Quitar» en el último archivo o recargá la página. ",
     el("button",{class:"b small",type:"button",text:"Cerrar aviso",onclick:()=>b.remove()}))}
 window.addEventListener("error",e=>{if(e?.error)showCrash(e.error)});
 window.addEventListener("unhandledrejection",e=>showCrash(e.reason));
+// video de Loom dentro de la página (con link por si el navegador no lo deja ver acá)
+const vidBox=(k,titulo,id)=>el("div",{class:"vid stack"},el("b",{text:"▶ "+titulo}),
+  el("div",{class:"vidf"},el("iframe",{"data-k":k,src:"https://www.loom.com/embed/"+id+"?hide_owner=true&hide_share=true&hide_title=true&hideEmbedTopBar=true",title:titulo,loading:"lazy",allow:"fullscreen; picture-in-picture",allowfullscreen:true,referrerpolicy:"strict-origin-when-cross-origin"})),
+  el("a",{class:"small",href:"https://www.loom.com/share/"+id,target:"_blank",rel:"noopener",text:"Abrir el video en Loom"}));
 function renderMain(w){
   const R=compute();
   // 0 · datos
@@ -1159,7 +1210,8 @@ function renderMain(w){
       el("label",{},"Comisión de la billetera % (interno)",el("input",{"data-k":"fee",value:S.fee,inputmode:"decimal",autocomplete:"off",class:pctErr(S.fee)?"need":"",oninput:vivo(v=>{S.fee=v;render()}),onchange:vivo(v=>{S.fee=v;render()})}),pctErr(S.fee)?el("span",{class:"small",style:"color:var(--bad)",text:"⚠ "+pctErr(S.fee)}):null),
       el("label",{},"Titular de la cuenta (nombre completo y/o CUIT)",el("input",{value:S.titular,placeholder:"Nombre completo y/o CUIT (ej.: Juan Carlos Pérez 20-12345678-9)","data-k":"tit",autocomplete:"off",class:titInfo()?"":"need",oninput:vivo(v=>{S.titular=v;render()},600),onchange:vivo(v=>{S.titular=v;render()})}))),
     titNote(),
-    WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null));
+    WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null,
+    S.billetera==="copter"?vidBox("vid-copter","Video: cómo bajar el extracto de Copter y subirlo bien al conciliador","b624a14a21b848d1902364e06d1e0608"):null));
   // 1 · extracto
   const last=R.rows.length?R.rows[R.rows.length-1]:null;
   const cap=S.modo==="capturas";
@@ -1168,7 +1220,7 @@ function renderMain(w){
     el("div",{class:"row"},el("span",{class:"small",text:"¿Qué vas a subir?"}),modeB("extracto","Extracto (Excel, CSV o PDF)"),modeB("capturas","Capturas de la app")),
     cap?el("div",{class:"note i small",text:"Capturas: subí la lista de movimientos de la app, enteras y tal como salen del celular (no miniaturas ni recortes). Si son varias, que se superpongan un poco: se juntan sin repetir. Revisá la fecha de cada captura si dice «Hoy» o «Ayer»."}):null,
     dropZone(cap?"Subí las capturas":"Subí el extracto",cap?"Cualquier imagen: JPG, PNG, HEIC del iPhone, WebP, etc. Podés subir varias juntas. Solo cuentan las transferencias entrantes.":"Excel, CSV o PDF bajado de la billetera o el banco. Podés subir varios: se juntan sin repetir. Solo cuentan las transferencias entrantes.",cap?"image/*,.heic,.heif,.tif,.tiff,.avif,.webp":".csv,.tsv,.txt,.xlsx,.xls,.pdf"));
-  if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.capRes)fl.append(capBox(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl)}
+  if(S.files.length){const fl=el("div",{class:"files"});for(const f of S.files){fl.append(fileLine(f));if(f.capRes)fl.append(capBox(f));if(f.dudas?.length)fl.append(dudasBox(f));if(f.revision?.length)fl.append(revBox(f))}s1.append(fl);if(SOL.length)s1.append(solBox())}
   if(DUP_N)s1.append(el("div",{class:"note o small",text:"Se juntaron los archivos sin repetir: "+(DUP_N===1?"1 transferencia aparecía":DUP_N+" transferencias aparecían")+" en más de un archivo y se cont"+(DUP_N===1?"ó":"aron")+" una sola vez."}));
   if(last)s1.append(el("div",{class:"small muted",id:"ageLine","data-t":String(last.t),"data-ht":last.hasTime?"1":""}));
   s1.append(manualBox());w.append(s1);
@@ -1177,7 +1229,7 @@ function renderMain(w){
   const md=S.rango?(S.rango.mode==="dias"||S.rango.mode==="manual"?"desde":S.rango.mode):"";
   const tab=(v,t,go)=>el("button",{type:"button",class:"tab"+(md===v?" on":""),"aria-pressed":md===v?"true":"false",text:t,onclick:()=>{if(md===v)return;go();S.picker=v==="desde"?"from":null;S.pickQ="";render()}});
   s2.append(el("div",{class:"tabs",role:"group","aria-label":"Forma de liquidar"},
-    tab("bot","Rango del bot",()=>{S.rango={mode:"bot",txt:S.lastBot||""}}),
+    tab("bot","Rango",()=>{S.rango={mode:"bot",txt:S.lastBot||""}}),
     tab("dia","Un solo día",()=>{S.rango={mode:"dia",dia:""}}),
     tab("desde","Desde y hasta",()=>{S.rango={mode:"manual"}})));
   if(S.rango?.mode==="bot")S.lastBot=S.rango.txt||"";
@@ -1206,7 +1258,7 @@ function renderMain(w){
   if(!S.rango&&S.picker==="end"){const base=R.cut?R.rows.slice(R.rows.indexOf(R.cut)+1):R.rows;s3.append(picker(base,r=>{S.hasta={mode:"key",key:r.key};S.picker=null;S.pickQ="";render()},"Elegí la última transferencia que entra en esta liquidación."))}
   s3.append(el("div",{class:"kpis"},kpi("Entró (bruto)",money(R.bruto),"main"),kpi("Transferencias",String(R.n)),kpi("Comisión billetera",money(R.com),"int"),kpi("Neto en la cuenta",money(R.neto),"int")));
   if(R.sel.length){const a=R.sel[0],b=R.sel[R.sel.length-1];s3.append(el("div",{class:"small muted",text:"Desde "+dTxt(a.t)+(a.hasTime?" "+hTxt(a.t):"")+" hasta "+dTxt(b.t)+(b.hasTime?" "+hTxt(b.t):"")+" (hora Argentina)."}))}
-  const nd=S.files.flatMap(f=>f.dudas||[]).filter(d=>!d.ok&&!d.no).length;
+  const nd=S.files.flatMap(f=>f.dudas||[]).filter(d=>!d.ok&&!d.no).length+SOL.filter(s=>!(S.solape||{})[s.key]).length;
   if(nd)s3.append(el("div",{class:"note w",text:nd+" filas de capturas están para revisar y no se cuentan hasta que las confirmes (arriba, en el punto 1)."}));
   if(S.files.some(f=>f.comp))s3.append(el("div",{class:"note w",text:"Subiste comprobantes sueltos: no se suman solos. Para liquidar, subí las capturas de la lista general de movimientos."}));
   if(S.files.some(f=>f.mala&&!f.comp))s3.append(el("div",{class:"note x",text:"⚠ Hay capturas muy chicas o borrosas que no se pueden leer con seguridad. Pedí las originales antes de liquidar."}));
@@ -1230,6 +1282,20 @@ function renderMain(w){
   if(R.sel.length>S.showN)s3.append(el("button",{class:"b",type:"button",text:"Mostrar más ("+(R.sel.length-S.showN)+")",onclick:()=>{S.showN+=1000;render()}}));
   w.append(s3);
   w.append(resetRow());
+}
+function solBox(){ // una fila igual en el borde de dos capturas, sin hora para distinguirla: decide la persona
+  const pend=SOL.filter(s=>!(S.solape||{})[s.key]).length;const set=(k,v)=>{const o={...(S.solape||{})};if(v)o[k]=v;else delete o[k];S.solape=o;render()};
+  const box=el("div",{class:"panel stack",style:"background:var(--bg)"},el("b",{text:"¿Es la misma transferencia? ("+SOL.length+(pend&&pend<SOL.length?", faltan "+pend:"")+")"}),
+    el("div",{class:"small muted",text:"El final de una captura es igual al principio de otra: mismo día y mismo monto, sin hora ni nombre para distinguirlas. Si las capturas se pisan en esa fila, es la misma transferencia; si no, son dos. Mirá los recortes y elegí. Hasta que elijas, no se cuenta."}));
+  const img=r=>r&&r.rv&&r.rv.pic?el("img",{class:"capimg",src:r.rv.pic,alt:"recorte de la captura"}):null;
+  for(const s of SOL){const v=(S.solape||{})[s.key];
+    box.append(el("div",{class:"stack",style:"border:1px solid var(--line);border-radius:12px;padding:10px;gap:6px"},
+      el("div",{class:"small muted",text:"Última fila de "+s.fa+":"}),img(s.a),
+      el("div",{class:"small muted",text:"Primera fila de "+s.fb+":"}),img(s.b),
+      el("div",{class:"row",style:"align-items:center;flex-wrap:wrap;gap:8px"},el("b",{text:dTxt(s.b.t)+" · "+money(s.b.monto)}),
+        v?el("span",{class:"row",style:"align-items:center;gap:8px"},el("span",{class:"pill "+(v==="misma"?"x":"o"),text:v==="misma"?"la misma: va una vez":"distintas: van las dos"}),el("button",{class:"b small",type:"button",text:"Cambiar",onclick:()=>set(s.key,null)}))
+         :el("span",{class:"row",style:"gap:8px;flex-wrap:wrap"},el("button",{class:"b small",type:"button",text:"Es la misma",onclick:()=>set(s.key,"misma")}),el("button",{class:"b small",type:"button",text:"Son dos distintas",onclick:()=>set(s.key,"otra")})))))}
+  return box;
 }
 function dudasBox(f){
   const box=el("div",{class:"panel stack",style:"background:var(--bg)"},el("b",{text:f.dudasTitle||"Filas que Claude no leyó igual las dos veces ("+f.dudas.length+"). Confirmá las que estén bien mirando la captura:"}));
