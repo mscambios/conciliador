@@ -242,7 +242,7 @@ function parseDateTime(dv,hv,offH,mdy){
 
 /* ---------- estado (vive solo en esta pestaña; no se guarda nada en ningún lado) ---------- */
 let sample=null,dl=null;
-const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:"",solape:{}};
+const S={files:[],mans:[],cut:null,first:false,hasta:{mode:"all"},rango:{mode:"bot",txt:""},picker:null,pickQ:"",showN:300,cliente:"",billetera:"eluter",otra:"",fee:"",mSeq:0,modo:"extracto",titular:"",solape:{},excl:[]};
 /* ---------- modo claro / oscuro ---------- */
 const TK="ms-conciliador-tema";
 function curTheme(){const t=document.documentElement.dataset.theme;return t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}
@@ -883,6 +883,9 @@ const cuitsIn=t=>(String(t||"").replace(/(\d)[-. ](?=\d)/g,"$1").match(CUIT_RE)|
 const fmtCuit=c=>c&&c.length===11?c.slice(0,2)+"-"+c.slice(2,10)+"-"+c.slice(10):c;
 const NSTOP=new Set(["del","los","las","de","la","srl","sas","s.a","sa","y","e"]);
 const ntoks=t=>norm(t).split(/[^a-zñ]+/).filter(x=>x.length>=3&&!NSTOP.has(x));
+// razón social (Makeke SAS, Pérez SRL, Foo S.A.): con una sola palabra alcanza
+const SOC_RE=/(^|[^a-z])(s\.? ?a\.? ?s|s\.? ?r\.? ?l|s\.? ?a\.? ?u|s\.? ?a|s\.? ?c\.? ?a|sociedad|cooperativa|ltda|limitada|inc|llc|ltd)\.?($|[^a-z])/;
+const esSoc=t=>SOC_RE.test(norm(t));
 function detectTitular(pre,data,head,map){
   const cells=data.map(r=>(r||[]).map(x=>String(x??"").replace(/\D/g,"")).join(" "));
   let best=null;
@@ -897,28 +900,36 @@ function detectTitular(pre,data,head,map){
   return null;
 }
 const cuitOk=c=>{if(!/^\d{11}$/.test(c))return false;const w=[5,4,3,2,7,6,5,4,3,2];let s=0;for(let i=0;i<10;i++)s+=+c[i]*w[i];let v=11-s%11;if(v===11)v=0;if(v===10)v=9;return v===+c[10]};
-function titTyped(){ // lo que escribió el operador: {cuit, nombre, err}
-  const typed=(S.titular||"").trim();if(!typed)return null;
-  const dig=typed.replace(/[^\d]/g,"");const c=cuitsIn(typed)[0]||(dig.length===11?dig:"");const nombre=typed.replace(/[\d\-.\/]/g," ").replace(/\s+/g," ").trim();
-  const nameOk=ntoks(nombre).length>=2;let err="";
+function parseNC(typed){ // nombre completo, razón social y/o CUIT → {cuit, nombre, soc, err}
+  typed=(typed||"").trim();if(!typed)return null;
+  const dig=typed.replace(/[^\d]/g,"");const c=cuitsIn(typed)[0]||(dig.length===11?dig:"");const nombre=typed.replace(/[\d\-\/]/g," ").replace(/\s+/g," ").trim();
+  const soc=esSoc(nombre)&&ntoks(nombre).length>=1;const nameOk=ntoks(nombre).length>=2||soc;let err="";
   if(c&&!cuitOk(c))err="El CUIT "+fmtCuit(c)+" no es válido (el último número no cierra): revisalo.";
-  else if(!c&&!nameOk)err=dig.length===22?"Eso parece un CBU o CVU (22 números), no un CUIT. Escribí el nombre completo del titular y/o su CUIT (11 números).":
-    (dig.length===7||dig.length===8)?"Eso parece un DNI. Escribí el CUIT (11 números) o el nombre completo del titular.":
-    dig.length?"El CUIT tiene que tener 11 números (escribiste "+dig.length+").":"Escribí nombre y apellido completos, como figuran en la cuenta (o el CUIT).";
-  return{cuit:c&&cuitOk(c)?c:"",nombre,err,src:"escrito a mano"};
+  else if(!c&&!nameOk)err=dig.length===22?"Eso parece un CBU o CVU (22 números), no un CUIT. Escribí el nombre completo y/o el CUIT (11 números).":
+    (dig.length===7||dig.length===8)?"Eso parece un DNI. Escribí el CUIT (11 números) o el nombre completo.":
+    dig.length?"El CUIT tiene que tener 11 números (escribiste "+dig.length+").":"Escribí nombre y apellido completos, o la razón social con SA, SRL o SAS (ej.: Makeke SAS), o el CUIT.";
+  return{cuit:c&&cuitOk(c)?c:"",nombre,soc,err};
 }
+function titTyped(){const t=parseNC(S.titular);return t?{...t,src:"escrito a mano"}:null}
+// otros nombres que no se cuentan (los agrega el operador a mano)
+const excInfos=()=>(S.excl||[]).map(parseNC).filter(x=>x&&!x.err&&(x.cuit||x.nombre));
+const excHit=r=>excInfos().some(x=>nameHit(r,x));
 function titInfo(){
   const t=titTyped();if(t)return t.err?null:t;
   const f=S.files.find(f=>f.status==="ok"&&f.titular&&!f.titular.sugerido);return f?{...f.titular,src:f.titular.src+" ("+f.name+")"}:null;
 }
-function isOwn(r,ti){
-  if(r.own)return true;if(!ti)return false;
+function isOwn(r,ti){if(r.own)return true;return nameHit(r,ti)}
+function nameHit(r,ti){
+  if(!ti)return false;
   if(ti.cuit&&cuitsIn((r.cuit||"")+" "+(r.nombre||"")).includes(ti.cuit))return true;
-  const T=ntoks(ti.nombre||"");if(T.length<2)return false;const R=ntoks(r.nombre||"");if(R.length<2)return false;
-  const m=R.filter(x=>T.some(t=>t===x||(x.length>=4&&t.startsWith(x))||(t.length>=4&&x.startsWith(t)))).length;
+  const T=[...new Set(ntoks(ti.nombre||""))],R=[...new Set(ntoks(r.nombre||""))]; // sin palabras repetidas («Juan Carlos Carlos Date»)
+  const eqT=(x,t)=>t===x||(x.length>=4&&t.startsWith(x))||(t.length>=4&&x.startsWith(t));
+  if(T.length===1)return !!ti.soc&&R.length>=1&&R.length<=2&&R.some(x=>eqT(x,T[0])); // razón social de una palabra
+  if(T.length<2||R.length<2)return false;
+  const m=R.filter(x=>T.some(t=>eqT(x,t))).length;
   return m>=Math.min(3,T.length)&&m>=R.length-1;
 }
-let OWN=[],DUP_N=0,SOL=[];
+let OWN=[],EXC=[],DUP_N=0,SOL=[];
 // Dos capturas de la misma lista se pisan en un tramo seguido: el final de una es el principio de la otra (o una está entera dentro de la otra).
 // Devuelve ese tramo como pares [fila de a, fila de b]. «seguro»: coinciden 2 filas o más, o una con hora. Una sola fila sin hora queda para que la persona decida.
 function solape(a0,b0){
@@ -939,7 +950,7 @@ const cmp=(a,b)=>a.t-b.t||a.seq-b.seq||(a.key<b.key?-1:a.key>b.key?1:0);
 const RID=new WeakMap();let ridN=0;const rid=o=>{if(!o)return 0;if(!RID.has(o))RID.set(o,++ridN);return RID.get(o)};
 let AR_SIG=null,AR_VAL=null;
 function allRows(){
-  const sig=S.files.map(f=>f.uid+":"+f.status+":"+rid(f.rows)+":"+(f.dudas||[]).map(d=>(d.ok?1:0)+(d.no?2:0)).join("")).join("|")+"#"+S.mans.map(m=>m.key).join(",")+"#"+S.fee+"#"+JSON.stringify(titInfo())+"#"+JSON.stringify(S.solape||{});
+  const sig=S.files.map(f=>f.uid+":"+f.status+":"+rid(f.rows)+":"+(f.dudas||[]).map(d=>(d.ok?1:0)+(d.no?2:0)).join("")).join("|")+"#"+S.mans.map(m=>m.key).join(",")+"#"+S.fee+"#"+JSON.stringify(titInfo())+"#"+JSON.stringify(S.solape||{})+"#"+JSON.stringify(excInfos());
   if(sig===AR_SIG&&AR_VAL)return AR_VAL;
   const v=allRows0();AR_SIG=sig;AR_VAL=v;return v}
 function allRows0(){
@@ -962,7 +973,8 @@ function allRows0(){
   {const pool=new Map();for(const r of map.values())if(!r.visual){const k=dTxt(r.t)+"|"+r.monto;(pool.get(k)||pool.set(k,[]).get(k)).push(r)}
     for(const [k,r] of [...map.entries()]){if(!r.visual)continue;const arr=pool.get(dTxt(r.t)+"|"+r.monto);if(!arr||!arr.length)continue;
       const i=arr.findIndex(x=>!(x.hasTime&&r.hasTime)||Math.abs(x.t-r.t)<=120000);if(i>-1){arr.splice(i,1);map.delete(k)}}}
-  {const ti=titInfo();OWN=[];for(const [k,r] of [...map.entries()])if(isOwn(r,ti)){OWN.push(r);map.delete(k)}}
+  {const ti=titInfo();OWN=[];for(const [k,r] of [...map.entries()])if(isOwn(r,ti)){OWN.push(r);map.delete(k)}
+    EXC=[];const xs=excInfos();if(xs.length)for(const [k,r] of [...map.entries()])if(xs.some(x=>nameHit(r,x))){EXC.push(r);map.delete(k)}}
   for(const m of S.mans)map.set(m.key,m);
   // Filas sin hora: dentro de un mismo día, el orden lo da el archivo que más filas trae de ese día; las que solo están en otros van después.
   const byDay=new Map();for(const f of S.files){if(f.status!=="ok")continue;for(const r of f.rows){if(r.hasTime)continue;const d=dTxt(r.t);if(!byDay.has(d))byDay.set(d,[]);const lst=byDay.get(d);let e=lst.find(x=>x.f===f);if(!e)lst.push(e={f,rows:[]});e.rows.push(r)}}
@@ -1129,7 +1141,7 @@ function dropZone(text,sub,acc){
 function fileLine(f){
   const st=f.status==="ok"?el("span",{class:"pill o",text:"leído"}):f.status==="error"?el("span",{class:"pill x",text:"error"}):el("span",{class:"pill w"},el("span",{class:"spin"})," leyendo");
   return el("div",{},st,el("span",{text:f.name}),
-    f.status==="ok"?el("span",{class:"muted small",text:f.kind+" · "+(()=>{const ti=titInfo(),o=f.rows.filter(r=>isOwn(r,ti)).length;return (f.rows.length-o)+" entrantes"+(o?" · "+o+" del propio titular (no cuentan)":"")})()+skipTxt(f)+(f.na!=null?" · lectura A "+f.na+" filas, B "+f.nb:"")+(f.ileg?" · "+f.ileg+" ilegibles":"")+(f.cortadas?" · "+f.cortadas+" fila cortada en el borde (no se cuenta: subí también la captura que sigue, que se superponga un poco)":"")}):null,
+    f.status==="ok"?el("span",{class:"muted small",text:f.kind+" · "+(()=>{const ti=titInfo(),o=f.rows.filter(r=>isOwn(r,ti)).length,x=f.rows.filter(r=>!isOwn(r,ti)&&excHit(r)).length;return (f.rows.length-o-x)+" entrantes"+(o?" · "+o+" del propio titular (no cuentan)":"")+(x?" · "+x+" de nombres excluidos (no cuentan)":"")})()+skipTxt(f)+(f.na!=null?" · lectura A "+f.na+" filas, B "+f.nb:"")+(f.ileg?" · "+f.ileg+" ilegibles":"")+(f.cortadas?" · "+f.cortadas+" fila cortada en el borde (no se cuenta: subí también la captura que sigue, que se superponga un poco)":"")}):null,
     f.status==="ok"&&!f.rows.length&&!f.capRes&&!(f.dudas||[]).length?el("div",{class:"note x small",text:"⚠ De este archivo no entra ninguna transferencia. "+zeroWhy(f)}):null,
     f.status==="ok"&&f.map?.weak?el("div",{class:"note w small",text:"⚠ Muchas filas de este archivo no se pudieron leer. Revisá abajo cuáles son antes de liquidar."}):null,
     f.status==="ok"&&f.bad?.length?badBox(f):null,
@@ -1208,8 +1220,9 @@ function renderMain(w){
       el("label",{},"Billetera",ws),
       S.billetera==="otra"?el("label",{},"Nombre de la billetera",el("input",{"data-k":"otra",value:S.otra,autocomplete:"off",oninput:vivo(v=>{S.otra=v.trim();render()}),onchange:vivo(v=>{S.otra=v.trim();render()})})):null,
       el("label",{},"Comisión de la billetera % (interno)",el("input",{"data-k":"fee",value:S.fee,inputmode:"decimal",autocomplete:"off",class:pctErr(S.fee)?"need":"",oninput:vivo(v=>{S.fee=v;render()}),onchange:vivo(v=>{S.fee=v;render()})}),pctErr(S.fee)?el("span",{class:"small",style:"color:var(--bad)",text:"⚠ "+pctErr(S.fee)}):null),
-      el("label",{},"Titular de la cuenta (nombre completo y/o CUIT)",el("input",{value:S.titular,placeholder:"Nombre completo y/o CUIT (ej.: Juan Carlos Pérez 20-12345678-9)","data-k":"tit",autocomplete:"off",class:titInfo()?"":"need",oninput:vivo(v=>{S.titular=v;render()},600),onchange:vivo(v=>{S.titular=v;render()})}))),
+      el("label",{},"Titular de la cuenta (nombre completo, razón social y/o CUIT)",el("input",{value:S.titular,placeholder:"Nombre completo y/o CUIT (ej.: Juan Carlos Pérez 20-12345678-9)","data-k":"tit",autocomplete:"off",class:titInfo()?"":"need",oninput:vivo(v=>{S.titular=v;render()},600),onchange:vivo(v=>{S.titular=v;render()})}))),
     titNote(),
+    exclBox(),
     WNOTE[S.billetera]?el("div",{class:"note i small",text:WNOTE[S.billetera]}):null,
     S.billetera==="copter"?vidBox("vid-copter","Video: cómo bajar el extracto de Copter y subirlo bien al conciliador","b624a14a21b848d1902364e06d1e0608"):null));
   // 1 · extracto
@@ -1233,8 +1246,8 @@ function renderMain(w){
     tab("dia","Un solo día",()=>{S.rango={mode:"dia",dia:""}}),
     tab("desde","Desde y hasta",()=>{S.rango={mode:"manual"}})));
   if(S.rango?.mode==="bot")S.lastBot=S.rango.txt||"";
-  if(!R.rows.length&&S.rango?.mode==="bot"){rangoBox(s2,R);s2.append(el("div",{class:OWN.length?"note w":"small muted",text:OWN.length?"Todo lo que entró en lo cargado es del propio titular: no hay transferencias de clientes para liquidar.":"Subí el extracto arriba y se calcula solo."}))}
-  else if(!R.rows.length)s2.append(el("div",{class:OWN.length?"note w":"small muted",text:OWN.length?"Todo lo que entró en lo cargado es del propio titular ("+OWN.length+" transferencias, "+money(OWN.reduce((a,r)=>a+r.monto,0))+"): no hay transferencias de clientes para liquidar.":"Primero subí el extracto."}));
+  if(!R.rows.length&&S.rango?.mode==="bot"){rangoBox(s2,R);s2.append(el("div",{class:OWN.length||EXC.length?"note w":"small muted",text:OWN.length||EXC.length?"Todo lo que entró en lo cargado es del propio titular o de nombres excluidos: no hay transferencias de clientes para liquidar.":"Subí el extracto arriba y se calcula solo."}))}
+  else if(!R.rows.length)s2.append(el("div",{class:OWN.length||EXC.length?"note w":"small muted",text:OWN.length||EXC.length?"Todo lo que entró en lo cargado es del propio titular o de nombres excluidos ("+(OWN.length+EXC.length)+" transferencias, "+money(OWN.concat(EXC).reduce((a,r)=>a+r.monto,0))+"): no hay transferencias de clientes para liquidar.":"Primero subí el extracto."}));
   else if(S.rango)rangoBox(s2,R);
   else{
     s2.append(el("div",{class:"small",text:"Buscá la última transferencia que entró en la liquidación anterior. Esa NO se cuenta; se cuenta todo lo que entró después."}));
@@ -1264,6 +1277,8 @@ function renderMain(w){
   if(S.files.some(f=>f.mala&&!f.comp))s3.append(el("div",{class:"note x",text:"⚠ Hay capturas muy chicas o borrosas que no se pueden leer con seguridad. Pedí las originales antes de liquidar."}));
   if(OWN.length){const tot=OWN.reduce((a,r)=>a+r.monto,0);s3.append(el("details",{},el("summary",{text:"No se cuentan "+OWN.length+" transferencias del propio titular ("+money(tot)+")"}),
     el("div",{class:"tw",style:"max-height:240px"},el("table",{},el("tbody",{},...OWN.slice().sort(cmp).map(r=>el("tr",{},el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):""}),el("td",{text:r.nombre||"—"}),el("td",{class:"n",text:money(r.monto)}),el("td",{class:"m",text:r.src}))))))))}
+  if(EXC.length){const tot=EXC.reduce((a,r)=>a+r.monto,0);s3.append(el("details",{},el("summary",{text:"No se cuentan "+EXC.length+" transferencias de nombres excluidos a mano ("+money(tot)+")"}),
+    el("div",{class:"tw",style:"max-height:240px"},el("table",{},el("tbody",{},...EXC.slice().sort(cmp).map(r=>el("tr",{},el("td",{text:dTxt(r.t)}),el("td",{class:"m",text:r.hasTime?hTxt(r.t):""}),el("td",{text:r.nombre||"—"}),el("td",{class:"n",text:money(r.monto)}),el("td",{class:"m",text:r.src}))))))))}
   if(S.files.some(f=>f.status==="leyendo"))s3.append(el("div",{class:"note w",text:"Todavía se están leyendo archivos: esperá a que terminen."}));
   s3.append(el("div",{class:"note "+(R.check.ok?"o":"x")+" chk"},R.check.ok?"✓ Cuenta hecha 2 veces desde cero: cierra al centavo.":"✗ Las dos cuentas no coinciden: no liquides hasta revisar.",
     el("br"),"Cuenta 1: "+R.n+" transf. · "+money(R.bruto)+" · com. "+money(R.com),el("br"),"Cuenta 2: "+R.check.n2+" transf. · "+money(R.check.b2)+" · com. "+money(R.check.c2)));
@@ -1311,12 +1326,22 @@ function revBox(f){
   const d=el("details",{open:!!f.revOpen,ontoggle:e=>{f.revOpen=e.target.open}},el("summary",{text:"Ver lo que se leyó de "+f.name+" ("+f.revision.length+" movimientos, con su recorte)"}));
   const tb=el("tbody");
   const ti=titInfo();
-  for(const r0 of f.revision){const r=(r0.est==="sumada"||r0.est==="para revisar")&&isOwn({nombre:r0.nombre,cuit:r0.cuit,own:r0.own},ti)?{...r0,est:"del titular (no cuenta)"}:r0;tb.append(el("tr",{class:r.est==="sumada"?"":"muted"},el("td",{},el("img",{class:"capimg",src:r.pic,alt:"recorte"})),el("td",{text:r.fe||"—"}),el("td",{class:"m",text:r.ho||""}),el("td",{text:r.nombre||"—"}),
+  for(const r0 of f.revision){const r=(r0.est==="sumada"||r0.est==="para revisar")&&isOwn({nombre:r0.nombre,cuit:r0.cuit,own:r0.own},ti)?{...r0,est:"del titular (no cuenta)"}:(r0.est==="sumada"||r0.est==="para revisar")&&excHit({nombre:r0.nombre,cuit:r0.cuit})?{...r0,est:"nombre excluido (no cuenta)"}:r0;tb.append(el("tr",{class:r.est==="sumada"?"":"muted"},el("td",{},el("img",{class:"capimg",src:r.pic,alt:"recorte"})),el("td",{text:r.fe||"—"}),el("td",{class:"m",text:r.ho||""}),el("td",{text:r.nombre||"—"}),
     el("td",{class:"n",text:r.cents!=null?(r.dir==="sale"?"−":"")+money(r.cents):"—"}),el("td",{},el("span",{class:"pill "+(r.est==="sumada"?"o":r.est==="para revisar"||r.est.startsWith("cortada")||r.est==="no se pudo leer"?"w":""),text:r.est}))))}
   d.append(el("div",{class:"small muted",style:"margin:8px 0",text:"Compará cada recorte con lo leído. Solo se suman las entrantes; las salientes, rendimientos y reservas no cuentan."}),
     el("div",{class:"tw",style:"max-height:420px"},el("table",{},el("thead",{},el("tr",{},...["Recorte","Fecha","Hora","Nombre"].map(x=>el("th",{text:x})),el("th",{class:"n",text:"Monto"}),el("th",{text:"Estado"}))),tb)));
   return d;
 }
+function exclBox(){
+  const d=el("div",{class:"stack",style:"gap:8px"});
+  (S.excl||[]).forEach((v,i)=>{const p=parseNC(v);
+    d.append(el("div",{class:"row",style:"gap:8px;align-items:flex-end;flex-wrap:wrap"},
+      el("label",{style:"flex:1;min-width:220px"},"Otro nombre a excluir (nombre completo, razón social y/o CUIT)",el("input",{value:v,"data-k":"exc"+i,autocomplete:"off",placeholder:"Ej.: Makeke SAS o 30-12345678-9",class:p&&p.err?"need":"",oninput:vivo(x=>{S.excl[i]=x;render()},600),onchange:vivo(x=>{S.excl[i]=x;render()})})),
+      el("button",{class:"b small",type:"button",text:"Quitar",onclick:()=>{S.excl.splice(i,1);render()}})));
+    if(p&&p.err)d.append(el("div",{class:"note x small",text:"⚠ "+p.err}))});
+  d.append(el("div",{},el("button",{class:"b small",type:"button",text:"+ Excluir otro nombre",onclick:()=>{S.excl=[...(S.excl||[]),""];render();setTimeout(()=>{const n=document.querySelector('[data-k="exc'+(S.excl.length-1)+'"]');if(n)n.focus()},30)}}),
+    el("span",{class:"small muted",text:"  Las transferencias de esos nombres no se cuentan (por ejemplo, otra empresa o cuenta del mismo cliente)."})));
+  return d}
 function titNote(){const ti=titInfo(),tt=titTyped();
   if(tt&&tt.err)return el("div",{class:"note x small",text:"⚠ Titular: "+tt.err});
   if(!ti){const sg=S.files.find(f=>f.status==="ok"&&f.titular?.sugerido)?.titular;const box=el("div",{class:"note w small"},el("b",{text:"Falta el titular de la cuenta. "}),"Escribí arriba el nombre completo, bien escrito y como figura en la cuenta, y si lo tenés el CUIT. Sus propias transferencias (de otra cuenta suya) no se cuentan, y sin titular no se puede liquidar.");
